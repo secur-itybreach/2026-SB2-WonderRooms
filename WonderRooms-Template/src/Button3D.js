@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
 export default class Button3D extends EventTarget {
-  constructor({ size, height, camera, domElement, mode = "momentary", radius = 0.05, color = "#e88b35" }) {
+  constructor({ size, height, baseY = 0, camera, domElement, mode = "momentary", radius = 0.05, color = "#e88b35" }) {
     super();
     this.camera = camera;
     this.domElement = domElement;
@@ -11,7 +11,8 @@ export default class Button3D extends EventTarget {
     this.pressed = false;
     this.pointerEvent = null;
     this.releaseAt = 0;
-    this.restY = height / 2;
+    // `baseY` : hauteur de la face inférieure du bouton au repos.
+    this.restY = baseY + height / 2;
     this.pressDepth = height * 0.6;
     this.lastUpdate = performance.now();
     this.raycaster = new THREE.Raycaster();
