@@ -67,7 +67,18 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xdddddd);
 scene.add(mountain.group);
 
-const camera = new THREE.PerspectiveCamera(45, 1, 5, 60000);
+const perspectiveCamera = new THREE.PerspectiveCamera(45, 1, 5, 60000);
+// Same view as the app (src/App.js): orthographic, from (12, 13.5, 12). The app turns the
+// model (`rotation` in App.createMountain), so the sandbox turns the camera the other way to
+// show the same face. "Rotation" uses the same value as the app (default -180°).
+const orthographicCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 100);
+const APP_CAMERA_DIRECTION = new THREE.Vector3(12, 13.5, 12).normalize();
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+let orthoDistance = 1;
+// App framing: half-height 7.6 for a mountain 8.6 units wide.
+const APP_HALF_HEIGHT_RATIO = 7.6 / 8.6;
+const cameraParams = { camera: "perspective", rotation: -180 };
+let camera = perspectiveCamera;
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 document.body.appendChild(renderer.domElement);
@@ -172,6 +183,11 @@ infoFolder.add(info, "maxElevation").name("Max elevation (m)").decimals(2).disab
 infoFolder.add(info, "originE").name("LV95 origin E").disable().listen();
 infoFolder.add(info, "originN").name("LV95 origin N").disable().listen();
 infoFolder.add(info, "vertexCount").name("Vertex count").disable().listen();
+
+gui.add(cameraParams, "camera", { Perspective: "perspective", "Orthographic (app view)": "orthographic" })
+  .name("Camera").onChange(setCamera);
+const rotationController = gui.add(cameraParams, "rotation", -180, 180, 1)
+  .name("Rotation (°)").onChange(setRotation).hide();
 
 gui.addFolder("Export").add({ downloadGLB }, "downloadGLB").name("Download GLB");
 
@@ -436,7 +452,70 @@ function syncView() {
   }
 }
 
+function setCamera() {
+  const isOrtho = cameraParams.camera === "orthographic";
+  camera = isOrtho ? orthographicCamera : perspectiveCamera;
+  controls.object = camera;
+  transformControls.camera = camera;
+  // Like the app: zoom only in the orthographic view.
+  controls.enableRotate = !isOrtho;
+  controls.enablePan = !isOrtho;
+  controls.minZoom = 0.6;
+  controls.maxZoom = 3;
+  rotationController.show(isOrtho);
+  reframeCamera(Math.max(mountain.widthMeters, mountain.depthMeters));
+}
+
+function setRotation() {
+  placeOrthographicCamera();
+  updateOrthographicFrustum();
+  controls.update();
+}
+
+// Same as turning the model by `rotation` in the app: the camera turns the other way around it.
+function placeOrthographicCamera() {
+  const angle = -THREE.MathUtils.degToRad(cameraParams.rotation);
+  orthographicCamera.position.copy(APP_CAMERA_DIRECTION).applyAxisAngle(Y_AXIS, angle)
+    .multiplyScalar(orthoDistance).add(controls.target);
+  orthographicCamera.lookAt(controls.target);
+}
+
+function updateOrthographicFrustum() {
+  // Like the app, fit the turned footprint: its bounding box grows between multiples of 90°.
+  const angle = THREE.MathUtils.degToRad(cameraParams.rotation);
+  const cos = Math.abs(Math.cos(angle));
+  const sin = Math.abs(Math.sin(angle));
+  const { widthMeters: w, depthMeters: d } = mountain;
+  const orthoHalfHeight = Math.max(w * cos + d * sin, w * sin + d * cos) * APP_HALF_HEIGHT_RATIO;
+  const aspect = window.innerWidth / window.innerHeight;
+  const halfHeight = orthoHalfHeight / Math.min(aspect, 1);
+  orthographicCamera.left = -halfHeight * aspect;
+  orthographicCamera.right = halfHeight * aspect;
+  orthographicCamera.top = halfHeight;
+  orthographicCamera.bottom = -halfHeight;
+  orthographicCamera.updateProjectionMatrix();
+}
+
+function reframeOrthographicCamera(size) {
+  const bottom = mountain.bottomY ?? 0;
+  const relief = (mountain.maxElevation - mountain.minElevation) * mountain.heightScale - bottom;
+  const radius = Math.hypot(mountain.widthMeters, mountain.depthMeters, relief) / 2;
+  // The app looks at the bottom of the model (the floor, y = 0).
+  controls.target.set(0, bottom, 0);
+  orthoDistance = radius * 3;
+  placeOrthographicCamera();
+  orthographicCamera.near = radius / 100;
+  orthographicCamera.far = radius * 6;
+  orthographicCamera.zoom = 1;
+  updateOrthographicFrustum();
+  controls.update();
+}
+
 function reframeCamera(size) {
+  if (camera === orthographicCamera) {
+    reframeOrthographicCamera(size);
+    return;
+  }
   const bottom = mountain.bottomY ?? 0;
   const relief = (mountain.maxElevation - mountain.minElevation) * mountain.heightScale - bottom;
   const radius = Math.hypot(mountain.widthMeters, mountain.depthMeters, relief) / 2;
@@ -502,8 +581,9 @@ async function downloadGLB() {
 }
 
 function resize() {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
+  perspectiveCamera.aspect = window.innerWidth / window.innerHeight;
+  perspectiveCamera.updateProjectionMatrix();
+  updateOrthographicFrustum();
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
 }

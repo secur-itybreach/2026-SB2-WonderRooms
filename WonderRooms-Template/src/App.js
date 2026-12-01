@@ -203,7 +203,7 @@ export default class App {
     this.mountain = new MountainModel({
       file: "moutain-test.glb",
       width: 8.6,
-      rotation: -Math.PI,
+      rotation: -Math.PI/2,
       sections,
     });
     this.scene.add(this.mountain.group);
