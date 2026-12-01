@@ -18,6 +18,7 @@ const WITHER_DURATION = 3;
 const PARKING_WIDTH = 1.4;
 const CRUSH_DEPTH = 0.45; // de combien la dalle s'enfonce dans le relief
 const CRUSH_MARGIN = 0.45; // espace entre la dalle et les bords de la section (cuvette)
+const DROP_BACK = 0.6; // la dalle vise ce décalage vers l'arrière de la section (vers -z)
 
 export default class AnimGreen {
   constructor({ mountain, sectionId }) {
@@ -113,7 +114,8 @@ export default class AnimGreen {
   }
 
   // Choisit où tombe la dalle : bien à l'intérieur de la section, de préférence là où elle
-  // repose entièrement sur le relief (sans dépasser dans le vide), près du centre.
+  // repose entièrement sur le relief (sans dépasser dans le vide), près d'un point un peu en
+  // arrière du centre (DROP_BACK).
   // Renvoie { x, z, yaw, cos, sin, halfX, halfZ, contact, level } en coordonnées locales.
   findSpot() {
     const bounds = this.mountain.getSectionBounds(this.sectionId);
@@ -130,6 +132,7 @@ export default class AnimGreen {
     const [xMin, xMax] = range(bounds.xMin + extentX, bounds.xMax - extentX, centerX);
     const [zMin, zMax] = range(bounds.zMin + extentZ, bounds.zMax - extentZ, centerZ);
     const size = Math.hypot(bounds.xMax - bounds.xMin, bounds.zMax - bounds.zMin);
+    const targetZ = centerZ - DROP_BACK;
 
     const candidates = [];
     const step = 0.1;
@@ -150,8 +153,8 @@ export default class AnimGreen {
         const level = Math.max(lowest, contact - CRUSH_DEPTH);
         // Part de la dalle qui porte sur le relief (le reste dépasse dans le vide).
         const support = heights.filter((h) => h >= level - 0.02).length / heights.length;
-        const offCenter = Math.hypot(x - centerX, z - centerZ) / size;
-        candidates.push({ x, z, contact, level, score: (1 - support) * 2 + offCenter });
+        const offTarget = Math.hypot(x - centerX, z - targetZ) / size;
+        candidates.push({ x, z, contact, level, score: (1 - support) * 2 + offTarget });
       }
     }
 

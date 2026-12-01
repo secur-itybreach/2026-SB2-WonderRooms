@@ -86,11 +86,11 @@ export default class App {
     // `Anim` : classe de l'animation du bouton (AnimColor par défaut si absente).
     const configs = [
       { id: "orange", color: "#e88b35", side: -1, row: 0 },
-      { id: "pink", color: "#f078a8", side: -1, row: 1 },
+      { id: "red", color: "#e04848", side: -1, row: 1 },
       { id: "green", color: "#7ec96a", side: -1, row: 2, Anim: AnimGreen },
       { id: "black", color: "#14161b", side: 1, row: 0 },
       { id: "blue", color: "#3a86e8", side: 1, row: 1, Anim: AnimBlue },
-      { id: "red", color: "#e04848", side: 1, row: 2 },
+      { id: "pink", color: "#f078a8", side: 1, row: 2 },
     ];
 
     this.stations = configs.map((config) => ({
@@ -183,10 +183,13 @@ export default class App {
     // 8,6 unités de large : marge de 0,4 avec le bord de la dalle (9,4), coins arrondis compris.
     // 6 sections en grille 2 × 3, alignées sur les boutons : chaque bouton contrôle
     // la section de montagne qui lui fait face (gauche/droite × 3 rangées).
+    // Rangées de largeurs différentes pour qu'elles paraissent équilibrées vues de la caméra :
+    // la rangée avant (vert / rouge) déborde sur celle du milieu (rose / bleu), qui déborde
+    // un peu sur celle du fond (orange / noir).
     const rowBounds = [
-      { zMin: -Infinity, zMax: -1.375 },
-      { zMin: -1.375, zMax: 1.375 },
-      { zMin: 1.375, zMax: Infinity },
+      { zMin: -Infinity, zMax: -2 },
+      { zMin: -2, zMax: 0.5 },
+      { zMin: 0.5, zMax: Infinity },
     ];
     const sections = this.stations.map((station) => ({
       id: station.id,
@@ -196,7 +199,7 @@ export default class App {
     }));
 
     // 8,6 unités de large : marge de 0,4 avec le bord de la dalle (9,4), coins arrondis compris.
-    // Modèle tourné de 90° dans le sens horaire (vu du dessus).
+    // Modèle tourné de 180° (vu du dessus).
     this.mountain = new MountainModel({
       file: "moutain-test.glb",
       width: 8.6,
