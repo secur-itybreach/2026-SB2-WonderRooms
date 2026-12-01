@@ -6,6 +6,11 @@ import DemHeightSource from "./terrain/DemHeightSource.js";
 import ProceduralHeightSource from "./terrain/ProceduralHeightSource.js";
 
 const TILES = {
+  cervinBig: {
+    label: "Cervin 12×7 km (2 m)",
+    file: "cervin_12x7km_2m_2056.tif",
+    url: new URL("./Data/cervin_12x7km_2m_2056.tif", import.meta.url).href,
+  },
   cervin: {
     label: "Cervin 6×6 km (2 m)",
     file: "cervin_6km_2m_2056.tif",
@@ -19,7 +24,7 @@ const TILES = {
 };
 const demSource = new DemHeightSource();
 const proceduralSource = new ProceduralHeightSource();
-const sourceSelection = { source: "swisstopo", tile: "cervin", dataResolution: 1000 };
+const sourceSelection = { source: "swisstopo", tile: "cervinBig", dataResolution: 1000 };
 let requestId = 0;
 const sourceParams = {
   seed: 1,
