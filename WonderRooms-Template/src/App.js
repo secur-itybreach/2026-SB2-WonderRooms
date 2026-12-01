@@ -4,6 +4,9 @@ import FloorTexture from "./FloorTexture.js";
 import Button3D from "./Button3D.js";
 import MountainModel from "./MountainModel.js";
 import RemoteControl from "./RemoteControl.js";
+// Animations des boutons : une classe par bouton (AnimColor = colorer la section).
+import AnimColor from "./anims/AnimColor.js";
+import AnimBlue from "./anims/blue/AnimBlue.js";
 
 export default class App {
   constructor() {
@@ -15,6 +18,7 @@ export default class App {
     this.createFloor();
     this.createButtons();
     this.createMountain();
+    this.createAnims();
     this.createRemoteControl();
     this.createLights();
     this.createControls();
@@ -24,11 +28,29 @@ export default class App {
   }
 
   readUrlParams() {
-    // La scène est toujours la rouge : identifiant fixe et thème unique.
+    // Lecture du paramètre ?color=... comme identifiant unique de la scène.
+    const themes = {
+      orange: { background: "#ead1bc", floor: "#c46d3b" },
+      pink: { background: "#e8cad7", floor: "#b85c84" },
+      green: { background: "#c5dbc4", floor: "#568f5b" },
+      black: { background: "#78808e", floor: "#575e6b" },
+      blue: { background: "#b8d0ee", floor: "#3d6cb3" },
+      red: { background: "#e69a96", floor: "#b83b3b" },
+    };
     const params = new URLSearchParams(window.location.search);
-    this.sceneId = "red";
+    let color = params.get("color")?.toLowerCase();
+
+    // Si aucune couleur valide n'est présente dans l'URL, on en ajoute une automatiquement.
+    if (!Object.hasOwn(themes, color)) {
+      const colors = Object.keys(themes);
+      color = colors[Math.floor(Math.random() * colors.length)];
+      params.set("color", color);
+      window.history.replaceState(null, "", `?${params.toString()}`);
+    }
+
+    this.sceneId = color;
     this.userName = params.get("name") || "ecal-mid2";
-    this.theme = { background: "#e69a96", floor: "#b83b3b" };
+    this.theme = themes[color];
   }
 
   createScene() {
@@ -49,6 +71,8 @@ export default class App {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true;
+    // Nécessaire pour découper la montagne en sections (plans de clipping par matériau).
+    this.renderer.localClippingEnabled = true;
     document.body.appendChild(this.renderer.domElement);
   }
 
@@ -58,12 +82,13 @@ export default class App {
     const rowsZ = [-2.75, 0, 2.75];
     const buttonX = 5.6;
 
+    // `Anim` : classe de l'animation du bouton (AnimColor par défaut si absente).
     const configs = [
       { id: "orange", color: "#e88b35", side: -1, row: 0 },
       { id: "pink", color: "#f078a8", side: -1, row: 1 },
       { id: "green", color: "#7ec96a", side: -1, row: 2 },
       { id: "black", color: "#14161b", side: 1, row: 0 },
-      { id: "blue", color: "#3a86e8", side: 1, row: 1 },
+      { id: "blue", color: "#3a86e8", side: 1, row: 1, Anim: AnimBlue },
       { id: "red", color: "#e04848", side: 1, row: 2 },
     ];
 
@@ -71,6 +96,8 @@ export default class App {
       ...config,
       buttonPosition: { x: config.side * buttonX, z: rowsZ[config.row] },
       button: null,
+      anim: null,
+      playing: false, // effet de la section actif (piloté par la scène `id`)
     }));
   }
 
@@ -153,8 +180,42 @@ export default class App {
 
   createMountain() {
     // 8,6 unités de large : marge de 0,4 avec le bord de la dalle (9,4), coins arrondis compris.
-    this.mountain = new MountainModel({ file: "moutain-test.glb", width: 8.6 });
+    // 6 sections en grille 2 × 3, alignées sur les boutons : chaque bouton contrôle
+    // la section de montagne qui lui fait face (gauche/droite × 3 rangées).
+    const rowBounds = [
+      { zMin: -Infinity, zMax: -1.375 },
+      { zMin: -1.375, zMax: 1.375 },
+      { zMin: 1.375, zMax: Infinity },
+    ];
+    const sections = this.stations.map((station) => ({
+      id: station.id,
+      xMin: station.side < 0 ? -Infinity : 0,
+      xMax: station.side < 0 ? 0 : Infinity,
+      ...rowBounds[station.row],
+    }));
+
+    // 8,6 unités de large : marge de 0,4 avec le bord de la dalle (9,4), coins arrondis compris.
+    this.mountain = new MountainModel({ file: "moutain-test.glb", width: 8.6, sections });
     this.scene.add(this.mountain.group);
+  }
+
+  createAnims() {
+    // Chaque bouton a son animation, qui pilote la section de montagne de sa couleur.
+    for (const station of this.stations) {
+      const Anim = station.Anim ?? AnimColor;
+      station.anim = new Anim({
+        scene: this.scene,
+        mountain: this.mountain,
+        sectionId: station.id,
+        color: station.color,
+        theme: this.theme,
+      });
+    }
+  }
+
+  updateAnims() {
+    // Effet actif tant que la scène de cette couleur maintient notre bouton enfoncé.
+    for (const station of this.stations) station.anim.setActive(station.playing);
   }
 
   createRemoteControl() {
@@ -205,6 +266,10 @@ export default class App {
     const station = this.stations.find((s) => s.button === event.detail.button);
     if (!station) return;
 
+    // Comportement par défaut commenté : l'effet local n'est plus lancé directement.
+    // station.playing = event.detail.active;
+    // this.updateAnims();
+
     this.remoteControl.send({
       target: station.id,
       active: event.detail.active,
@@ -220,7 +285,15 @@ export default class App {
         station.button.active =
           ownConnections?.[station.id]?.position === "down";
       }
+
+      // Si la scène `station.id` maintient son bouton `this.sceneId` enfoncé,
+      // l'effet de la couleur `station.id` s'active sur notre montagne.
+      const senderCommand = this.sceneId
+        ? connections[station.id]?.[this.sceneId]
+        : null;
+      station.playing = senderCommand?.position === "down";
     }
+    this.updateAnims();
   }
 
   resize() {
@@ -241,9 +314,16 @@ export default class App {
     this.renderer.setAnimationLoop(this.render.bind(this));
   }
 
-  render() {
+  render(time) {
+    // `time` (ms) est fourni par setAnimationLoop ; delta plafonné si l'onglet était caché.
+    const delta = Math.min((time - (this.lastTime ?? time)) / 1000, 0.05);
+    this.lastTime = time;
+
     this.controls.update();
-    for (const station of this.stations) station.button.update();
+    for (const station of this.stations) {
+      station.button.update();
+      station.anim.update(delta);
+    }
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -255,6 +335,7 @@ export default class App {
     for (const station of this.stations) {
       station.button.removeEventListener("button-click", this.onButtonClick);
       station.button.dispose();
+      station.anim.dispose();
     }
     this.mountain.dispose();
     this.floor.geometry.dispose();

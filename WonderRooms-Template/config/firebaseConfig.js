@@ -1,5 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { getDatabase, ref, set, onValue } from "firebase/database";
+import credentials from "./firebaseCredentials.js";
 
 /**
  * Classe gérant la configuration et les interactions Firebase
@@ -7,10 +8,8 @@ import { getDatabase, ref, set, onValue } from "firebase/database";
  */
 class FirebaseConfig {
   constructor() {
-    // Configuration Firebase
-    this.config = {
- 
-};
+    // Configuration Firebase : les clés sont dans firebaseCredentials.js (ignoré par git)
+    this.config = { ...credentials };
 
     // Initialisation de Firebase
     this.app = initializeApp(this.config);

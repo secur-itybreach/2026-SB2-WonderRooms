@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Identifiants Firebase (copier config/firebaseCredentials.example.js)
+config/firebaseCredentials.js
