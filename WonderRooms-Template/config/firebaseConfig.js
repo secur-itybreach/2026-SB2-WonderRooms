@@ -9,7 +9,8 @@ class FirebaseConfig {
   constructor() {
     // Configuration Firebase
     this.config = {
-    };
+ 
+};
 
     // Initialisation de Firebase
     this.app = initializeApp(this.config);

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:mountain": "vite --open /src/Test/mountain.html",
     "build": "vite build",
     "preview": "vite preview"
   },
