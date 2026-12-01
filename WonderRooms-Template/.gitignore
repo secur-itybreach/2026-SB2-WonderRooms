@@ -25,3 +25,4 @@ dist-ssr
 
 # Identifiants Firebase (copier config/firebaseCredentials.example.js)
 config/firebaseCredentials.js
+config/firebaseConfig.js
