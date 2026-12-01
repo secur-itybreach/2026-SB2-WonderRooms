@@ -1,27 +1,21 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
 import FloorTexture from "./FloorTexture.js";
 import Button3D from "./Button3D.js";
-import FbxAnimation from "./FbxAnimation.js";
-import GlassCase from "./GlassCase.js";
+import MountainModel from "./MountainModel.js";
 import RemoteControl from "./RemoteControl.js";
 
 export default class App {
   constructor() {
-    this.disposed = false;
     this.readUrlParams();
     this.createScene();
     this.createCamera();
     this.createRenderer();
-    this.createEnvironment();
     this.createStations();
     this.createFloor();
     this.createButtons();
-    this.createAnimations();
-    this.createGlassCases();
+    this.createMountain();
     this.createRemoteControl();
-    this.lastFrame = performance.now();
     this.createLights();
     this.createControls();
     this.setupEvents();
@@ -30,29 +24,11 @@ export default class App {
   }
 
   readUrlParams() {
-    // Lecture du paramètre ?color=... comme identifiant unique de la scène.
-    const themes = {
-      orange: { background: "#ead1bc", floor: "#c46d3b" },
-      pink: { background: "#e8cad7", floor: "#b85c84" },
-      green: { background: "#c5dbc4", floor: "#568f5b" },
-      black: { background: "#78808e", floor: "#575e6b" },
-      blue: { background: "#b8d0ee", floor: "#3d6cb3" },
-      red: { background: "#e69a96", floor: "#b83b3b" },
-    };
+    // La scène est toujours la rouge : identifiant fixe et thème unique.
     const params = new URLSearchParams(window.location.search);
-    let color = params.get("color")?.toLowerCase();
-
-    // Si aucune couleur valide n'est présente dans l'URL, on en ajoute une automatiquement.
-    if (!Object.hasOwn(themes, color)) {
-      const colors = Object.keys(themes);
-      color = colors[Math.floor(Math.random() * colors.length)];
-      params.set("color", color);
-      window.history.replaceState(null, "", `?${params.toString()}`);
-    }
-
-    this.sceneId = color;
+    this.sceneId = "red";
     this.userName = params.get("name") || "ecal-mid2";
-    this.theme = themes[color];
+    this.theme = { background: "#e69a96", floor: "#b83b3b" };
   }
 
   createScene() {
@@ -76,45 +52,25 @@ export default class App {
     document.body.appendChild(this.renderer.domElement);
   }
 
-  createEnvironment() {
-    this.environmentTexture = null;
-    new RGBELoader()
-      .setPath("textures/equirectangular/")
-      .load("pedestrian_overpass_1k.hdr", (texture) => {
-        if (this.disposed) {
-          texture.dispose();
-          return;
-        }
-        texture.mapping = THREE.EquirectangularReflectionMapping;
-        this.environmentTexture = texture;
-        for (const station of this.stations) {
-          station.glassCase?.setEnvironment(texture);
-        }
-      });
-  }
-
   createStations() {
-    // Grille sur la dalle carrée : cloches regroupées 2 par 2 au centre et boutons sur chaque côté.
+    // Boutons répartis sur 3 rangées à l'extérieur de la dalle (bord à x = ±4,7),
+    // la montagne au centre.
     const rowsZ = [-2.75, 0, 2.75];
-    const caseX = 1.08;
-    const buttonX = 3.55;
+    const buttonX = 5.6;
 
     const configs = [
-      { id: "orange", color: "#e88b35", side: -1, row: 0, file: "Hip_Hop_Dancing.fbx" },
-      { id: "pink", color: "#f078a8", side: -1, row: 1, file: "Hip_Hop_Dancing2.fbx" },
-      { id: "green", color: "#7ec96a", side: -1, row: 2, file: "Silly_Dancing.fbx" },
-      { id: "black", color: "#14161b", side: 1, row: 0, file: "Hip_Hop_Dancing.fbx" },
-      { id: "blue", color: "#3a86e8", side: 1, row: 1, file: "Hip_Hop_Dancing2.fbx" },
-      { id: "red", color: "#e04848", side: 1, row: 2, file: "Silly_Dancing.fbx" },
+      { id: "orange", color: "#e88b35", side: -1, row: 0 },
+      { id: "pink", color: "#f078a8", side: -1, row: 1 },
+      { id: "green", color: "#7ec96a", side: -1, row: 2 },
+      { id: "black", color: "#14161b", side: 1, row: 0 },
+      { id: "blue", color: "#3a86e8", side: 1, row: 1 },
+      { id: "red", color: "#e04848", side: 1, row: 2 },
     ];
 
     this.stations = configs.map((config) => ({
       ...config,
-      casePosition: { x: config.side * caseX, z: rowsZ[config.row] },
       buttonPosition: { x: config.side * buttonX, z: rowsZ[config.row] },
       button: null,
-      animation: null,
-      glassCase: null,
     }));
   }
 
@@ -180,6 +136,8 @@ export default class App {
       station.button = new Button3D({
         size: buttonSize,
         height,
+        // Base alignée sur le dessous de la dalle : le dessus affleure le sol (y = 0).
+        baseY: -this.floorThickness,
         mode: "toggle",
         color: station.color,
         camera: this.camera,
@@ -193,29 +151,10 @@ export default class App {
     }
   }
 
-  createAnimations() {
-    for (const station of this.stations) {
-      station.animation = new FbxAnimation({
-        file: station.file,
-        color: station.color,
-        x: station.casePosition.x,
-        z: station.casePosition.z,
-        scale: 0.0084,
-      });
-      this.scene.add(station.animation.group);
-    }
-  }
-
-  createGlassCases() {
-    for (const station of this.stations) {
-      station.glassCase = new GlassCase({
-        x: station.casePosition.x,
-        z: station.casePosition.z,
-        floorColor: this.theme.floor,
-        environment: this.environmentTexture,
-      });
-      this.scene.add(station.glassCase.group);
-    }
+  createMountain() {
+    // 8,6 unités de large : marge de 0,4 avec le bord de la dalle (9,4), coins arrondis compris.
+    this.mountain = new MountainModel({ file: "moutain-test.glb", width: 8.6 });
+    this.scene.add(this.mountain.group);
   }
 
   createRemoteControl() {
@@ -266,9 +205,6 @@ export default class App {
     const station = this.stations.find((s) => s.button === event.detail.button);
     if (!station) return;
 
-    // Comportement par défaut commenté : l'animation locale n'est plus lancée directement.
-    // station.animation.setPlaying(event.detail.active);
-
     this.remoteControl.send({
       target: station.id,
       active: event.detail.active,
@@ -284,25 +220,6 @@ export default class App {
         station.button.active =
           ownConnections?.[station.id]?.position === "down";
       }
-
-      // Si la scène `station.id` maintient son bouton `this.sceneId` enfoncé,
-      // l'animation de la couleur `station.id` s'active sur notre plateforme.
-      const senderCommand = this.sceneId
-        ? connections[station.id]?.[this.sceneId]
-        : null;
-      const shouldPlay = senderCommand?.position === "down";
-
-      station.animation.setPlaying(shouldPlay);
-    }
-  }
-
-  updateAnimations() {
-    const now = performance.now();
-    const delta = Math.min((now - this.lastFrame) / 1000, 0.05);
-    this.lastFrame = now;
-
-    for (const station of this.stations) {
-      station.animation.update(delta);
     }
   }
 
@@ -327,12 +244,10 @@ export default class App {
   render() {
     this.controls.update();
     for (const station of this.stations) station.button.update();
-    this.updateAnimations();
     this.renderer.render(this.scene, this.camera);
   }
 
   dispose() {
-    this.disposed = true;
     window.removeEventListener("resize", this.onResize);
     this.renderer.setAnimationLoop(null);
     this.remoteControl.dispose();
@@ -340,10 +255,8 @@ export default class App {
     for (const station of this.stations) {
       station.button.removeEventListener("button-click", this.onButtonClick);
       station.button.dispose();
-      station.animation.dispose();
-      station.glassCase?.dispose();
     }
-    this.environmentTexture?.dispose();
+    this.mountain.dispose();
     this.floor.geometry.dispose();
     this.floor.material.dispose();
     this.floorTexture.dispose();
