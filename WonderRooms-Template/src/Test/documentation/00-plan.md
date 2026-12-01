@@ -12,6 +12,20 @@ Firebase, no clicking on the terrain yet.
 Later, the interactive world creates it and scales it down:
 `mountain.group.scale.setScalar(9 / mountain.widthMeters)`.
 
+## Pipeline (confirmed by the user on 2026-12-01)
+
+```
+mountain-main.js (builder)  →  GLB  →  Blender (textures, bake)  →  GLB  →  src/MountainModel.js (app)
+```
+- **`mountain-main.js` is the builder.** It holds everything about the mountain's **shape**: the
+  source, the crop cube (ticket 07), and the **solid fill** (the mountain is a closed volume, not an
+  open surface). What it exports is the shape we texture in Blender.
+- **Blender** does texturing and baking only, and exports the final GLB.
+- **`src/MountainModel.js`** only loads, scales and places that Blender GLB in the app. It doesn't
+  build any shape.
+- *(Slicing / cutting inside the volume: possibly in `MountainModel.js`. **Parked: not to be built
+  until the user clarifies it.**)*
+
 ## Decisions (made by the user)
 
 | Topic | Decision |
@@ -111,14 +125,20 @@ No logic lives in the GUI callbacks.
    empty corner tiles flat at the minimum), commit the converted file, and add a Tile dropdown.
    See `05-phase-5-ticket.md`.
 6. **Blender check.** Import the GLB; real size; normals and UV present. Done by the user.
+7. **Crop cube** in the builder. Done: see `07-crop-box-ticket.md` / `07-crop-box-report.md`.
+8. **Solid fill** (scheduled, ticket to write). Optional `base: { depth }` in `Mountain`: four side
+   walls that follow the terrain edge down to a flat bottom at `minElevation - depth`, giving a
+   closed mesh. Three material groups (top / sides / bottom) so Blender can texture them separately;
+   the top UVs stay at 0..1. Works with the crop: the crop edges become the walls. Sandbox gets a
+   "Base depth" slider (default to be decided by the user).
+9. *(Slicing inside the volume, maybe in `MountainModel.js`. **Parked until the user clarifies it.
+   Don't build.**)*
 
 ## Backlog (from the phase 4 review, not scheduled)
 - **DEM downsampling:** decode at full resolution, clean NoData, then resample corner-aligned
   through `HeightField.sample()`. Exact 999.5 m spacing and no NoData bleeding. geotiff's
   "bilinear" is really point-picking. Current error is at most 3.5 m horizontally, so it's not urgent.
-- **Open surface:** the underside is visible from the low side. Option: an optional skirt/base
-  in `Mountain` (`base: { depth }`) that closes the mesh into a solid block. Useful for the
-  diorama on the slab and for the Blender bake. **The user decides.**
+- ~~**Open surface**~~: decided by the user on 2026-12-01. It became phase 8 (solid fill).
 - Per-source segment defaults (procedural resets to 256).
 - Keep the dropdown in sync with the shown terrain after a failed load.
 - Cache the decoded full-res raster so changing resolution doesn't re-fetch and re-decode.
