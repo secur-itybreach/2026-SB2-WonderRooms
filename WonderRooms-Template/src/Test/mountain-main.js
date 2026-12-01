@@ -1,11 +1,18 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { TransformControls } from "three/addons/controls/TransformControls.js";
 import GUI from "three/addons/libs/lil-gui.module.min.js";
 import Mountain from "./Mountain.js";
 import DemHeightSource from "./terrain/DemHeightSource.js";
 import ProceduralHeightSource from "./terrain/ProceduralHeightSource.js";
+import cropHeightField from "./terrain/cropHeightField.js";
 
 const TILES = {
+  cervinBig: {
+    label: "Cervin 12×7 km (2 m)",
+    file: "cervin_12x7km_2m_2056.tif",
+    url: new URL("./Data/cervin_12x7km_2m_2056.tif", import.meta.url).href,
+  },
   cervin: {
     label: "Cervin 6×6 km (2 m)",
     file: "cervin_6km_2m_2056.tif",
@@ -19,8 +26,9 @@ const TILES = {
 };
 const demSource = new DemHeightSource();
 const proceduralSource = new ProceduralHeightSource();
-const sourceSelection = { source: "swisstopo", tile: "cervin", dataResolution: 1000 };
+const sourceSelection = { source: "swisstopo", tile: "cervinBig", dataResolution: 1000 };
 let requestId = 0;
+let isPreviewTerrain = true;
 const sourceParams = {
   seed: 1,
   resolution: 257,
@@ -32,14 +40,27 @@ const sourceParams = {
   peakHeight: 1800,
   falloff: 0.85,
 };
-const meshParams = { segments: 256, heightScale: 1, wireframe: false, flatShading: false };
+const meshParams = {
+  segments: 256, heightScale: 1, wireframe: false, flatShading: false, solid: true, baseDepth: 200,
+};
+let fullHeightField = generateHeightField();
+let fullSegments = meshParams.segments;
+const cropParams = {
+  centerX: 0,
+  centerZ: 0,
+  sizeX: fullHeightField.widthMeters,
+  sizeZ: fullHeightField.depthMeters,
+  square: false,
+  cropped: false,
+};
 const mountain = new Mountain({
-  heightField: generateHeightField(),
+  heightField: fullHeightField,
   segmentsX: meshParams.segments,
   segmentsZ: meshParams.segments,
   heightScale: meshParams.heightScale,
   wireframe: meshParams.wireframe,
   flatShading: meshParams.flatShading,
+  base: { depth: meshParams.baseDepth },
 });
 
 const scene = new THREE.Scene();
@@ -54,6 +75,30 @@ document.body.appendChild(renderer.domElement);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.maxPolarAngle = Math.PI / 2 - 0.01;
+
+const boxGeometry = new THREE.BoxGeometry();
+const cropFaces = new THREE.Mesh(boxGeometry, new THREE.MeshBasicMaterial({
+  color: 0x00e5ff,
+  transparent: true,
+  opacity: 0.08,
+  depthWrite: false,
+}));
+const cropEdges = new THREE.LineSegments(
+  new THREE.EdgesGeometry(boxGeometry),
+  new THREE.LineBasicMaterial({ color: 0x00e5ff }),
+);
+const cropBox = new THREE.Group();
+cropBox.add(cropFaces, cropEdges);
+scene.add(cropBox);
+
+const transformControls = new TransformControls(camera, renderer.domElement);
+transformControls.setMode("translate");
+transformControls.showY = false;
+transformControls.attach(cropBox);
+transformControls.addEventListener("dragging-changed", setCropDragging);
+transformControls.addEventListener("objectChange", moveCropBox);
+const transformHelper = transformControls.getHelper();
+scene.add(transformHelper);
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x888888, 1.4));
 const sunlight = new THREE.DirectionalLight(0xffffff, 2);
@@ -72,6 +117,7 @@ const info = {
   minElevation: 0,
   maxElevation: 0,
   vertexCount: 0,
+  cropSize: "—",
   originE: "—",
   originN: "—",
 };
@@ -104,10 +150,23 @@ const segmentsController = meshFolder.add(meshParams, "segments", 16, 1024, 1).o
 meshFolder.add(meshParams, "heightScale", 0.5, 5, 0.01).onChange(setHeightScale);
 meshFolder.add(meshParams, "wireframe").onChange(setWireframe);
 meshFolder.add(meshParams, "flatShading").onChange(setFlatShading);
+meshFolder.add(meshParams, "solid").name("Solid").onChange(setBase);
+meshFolder.add(meshParams, "baseDepth", 1, 1000, 1).name("Base depth (m)").onChange(setBase);
+
+const cropFolder = gui.addFolder("Crop");
+const centerXController = cropFolder.add(cropParams, "centerX").name("Center X (m)").step(0.1).onChange(updateCropBox);
+const centerZController = cropFolder.add(cropParams, "centerZ").name("Center Z (m)").step(0.1).onChange(updateCropBox);
+const sizeXController = cropFolder.add(cropParams, "sizeX").name("Size X (m)").step(0.1).onChange(updateCropBox);
+const sizeZController = cropFolder.add(cropParams, "sizeZ").name("Size Z (m)").step(0.1).onChange(updateCropBox);
+const squareController = cropFolder.add(cropParams, "square").onChange(updateCropBox);
+cropFolder.add({ applyCrop }, "applyCrop").name("Apply crop");
+cropFolder.add({ editCrop }, "editCrop").name("Edit crop / Show full");
+cropFolder.add({ resetCrop }, "resetCrop").name("Reset to full tile");
 
 const infoFolder = gui.addFolder("Info");
 infoFolder.add(info, "width").name("Width (m)").disable().listen();
 infoFolder.add(info, "depth").name("Depth (m)").disable().listen();
+infoFolder.add(info, "cropSize").name("Crop size (m)").disable().listen();
 infoFolder.add(info, "minElevation").name("Min elevation (m)").decimals(2).disable().listen();
 infoFolder.add(info, "maxElevation").name("Max elevation (m)").decimals(2).disable().listen();
 infoFolder.add(info, "originE").name("LV95 origin E").disable().listen();
@@ -130,6 +189,7 @@ function setSource() {
     loadDem();
   } else {
     requestId++;
+    isPreviewTerrain = false;
     infoFolder.title("Info");
     regenerate();
   }
@@ -152,18 +212,16 @@ async function loadDem() {
     const heightField = await demSource.load(TILES[tile].url, { maxSize: dataResolution });
     if (id !== requestId) return;
 
-    const segments = Math.min(heightField.cols - 1, 1024);
-    if (segments < mountain.segmentsX) {
-      mountain.setResolution(segments, segments);
-      mountain.setHeightField(heightField);
-    } else {
-      mountain.setHeightField(heightField);
-      if (segments !== mountain.segmentsX) mountain.setResolution(segments, segments);
+    // The first DEM replaces the procedural preview if its crop is still untouched.
+    if (isPreviewTerrain && !cropParams.cropped && !cropParams.square
+      && cropParams.sizeX === fullHeightField.widthMeters
+      && cropParams.sizeZ === fullHeightField.depthMeters) {
+      cropParams.sizeX = heightField.widthMeters;
+      cropParams.sizeZ = heightField.depthMeters;
     }
     displayedDem = { tile, dataResolution };
-    meshParams.segments = segments;
-    segmentsController.updateDisplay();
-    syncView();
+    setFullHeightField(heightField, Math.min(heightField.cols - 1, 1024));
+    isPreviewTerrain = false;
   } catch (error) {
     if (id === requestId) console.error("Mountain DEM load failed", error);
   } finally {
@@ -208,9 +266,8 @@ function setFalloff() {
 }
 
 function regenerate() {
-  mountain.setHeightField(generateHeightField());
   displayedDem = undefined;
-  syncView();
+  setFullHeightField(generateHeightField(), fullSegments);
 }
 
 function randomizeSeed() {
@@ -221,11 +278,13 @@ function randomizeSeed() {
 
 function setSegments(segments) {
   mountain.setResolution(segments, segments);
+  if (!cropParams.cropped) fullSegments = segments;
   syncView();
 }
 
 function setHeightScale(heightScale) {
   mountain.setHeightScale(heightScale);
+  updateCropBox();
 }
 
 function setWireframe(wireframe) {
@@ -236,6 +295,118 @@ function setFlatShading(flatShading) {
   mountain.setFlatShading(flatShading);
 }
 
+function setBase() {
+  mountain.setBase(meshParams.solid ? { depth: meshParams.baseDepth } : null);
+  updateCropBox();
+  syncView();
+}
+
+function setFullHeightField(heightField, segments) {
+  fullHeightField = heightField;
+  fullSegments = segments;
+  const { widthMeters, depthMeters, cellSize } = heightField;
+  centerXController.min(-widthMeters / 2).max(widthMeters / 2);
+  centerZController.min(-depthMeters / 2).max(depthMeters / 2);
+  sizeXController.min(Math.min(10 * cellSize, widthMeters)).max(widthMeters);
+  sizeZController.min(Math.min(10 * cellSize, depthMeters)).max(depthMeters);
+  editCrop();
+}
+
+function setTerrain(heightField, segmentsX, segmentsZ) {
+  const resolutionChanged = segmentsX !== mountain.segmentsX || segmentsZ !== mountain.segmentsZ;
+  const reducesResolution = Math.max(segmentsX, segmentsZ)
+    < Math.max(mountain.segmentsX, mountain.segmentsZ);
+  if (resolutionChanged && reducesResolution) mountain.setResolution(segmentsX, segmentsZ);
+  mountain.setHeightField(heightField);
+  if (resolutionChanged && !reducesResolution) mountain.setResolution(segmentsX, segmentsZ);
+  updateCropBox();
+  meshParams.segments = segmentsX;
+  segmentsController.updateDisplay();
+  syncView();
+}
+
+function setCropDragging(event) {
+  controls.enabled = !event.value;
+}
+
+function moveCropBox() {
+  cropParams.centerX = Math.round(cropBox.position.x * 10) / 10;
+  cropParams.centerZ = Math.round(cropBox.position.z * 10) / 10;
+  updateCropBox();
+}
+
+function updateCropBox() {
+  const { widthMeters, depthMeters, cellSize, min, max } = fullHeightField;
+  const clamp = THREE.MathUtils.clamp;
+  const maxSizeX = cropParams.square ? Math.min(widthMeters, depthMeters) : widthMeters;
+  cropParams.sizeX = clamp(cropParams.sizeX, Math.min(10 * cellSize, maxSizeX), maxSizeX);
+  cropParams.sizeZ = cropParams.square
+    ? cropParams.sizeX
+    : clamp(cropParams.sizeZ, Math.min(10 * cellSize, depthMeters), depthMeters);
+  const limitX = (widthMeters - cropParams.sizeX) / 2;
+  const limitZ = (depthMeters - cropParams.sizeZ) / 2;
+  cropParams.centerX = clamp(cropParams.centerX, -limitX, limitX);
+  cropParams.centerZ = clamp(cropParams.centerZ, -limitZ, limitZ);
+
+  const bottom = mountain.bottomY ?? 0;
+  const height = (max - min) * mountain.heightScale + 2 * cellSize - bottom;
+  cropBox.position.set(cropParams.centerX, bottom + height / 2, cropParams.centerZ);
+  cropBox.scale.set(cropParams.sizeX, height, cropParams.sizeZ);
+  cropBox.visible = !cropParams.cropped;
+  transformControls.enabled = cropBox.visible;
+  transformHelper.visible = cropBox.visible;
+
+  centerXController.updateDisplay();
+  centerZController.updateDisplay();
+  sizeXController.updateDisplay();
+  sizeZController.disable(cropParams.square).updateDisplay();
+  squareController.updateDisplay();
+  if (!cropParams.cropped) setCropSize(cropParams.sizeX, cropParams.sizeZ);
+}
+
+function applyCrop() {
+  const { centerX, centerZ, sizeX, sizeZ } = cropParams;
+  const heightField = cropHeightField(fullHeightField, {
+    minX: centerX - sizeX / 2,
+    maxX: centerX + sizeX / 2,
+    minZ: centerZ - sizeZ / 2,
+    maxZ: centerZ + sizeZ / 2,
+  });
+  cropParams.cropped = true;
+  updateCropBox();
+  framedWidth = undefined;
+  const segmentsX = Math.min(heightField.cols - 1, 1024);
+  const segmentsZ = Math.min(heightField.rows - 1, 1024);
+  setTerrain(heightField, segmentsX, segmentsZ);
+  setCropSize(heightField.widthMeters, heightField.depthMeters);
+}
+
+function editCrop() {
+  if (cropParams.cropped) framedWidth = undefined;
+  cropParams.cropped = false;
+  updateCropBox();
+  if (mountain.heightField !== fullHeightField) setTerrain(fullHeightField, fullSegments, fullSegments);
+}
+
+function resetCrop() {
+  if (fullHeightField.widthMeters !== fullHeightField.depthMeters) cropParams.square = false;
+  Object.assign(cropParams, {
+    centerX: 0,
+    centerZ: 0,
+    sizeX: fullHeightField.widthMeters,
+    sizeZ: fullHeightField.depthMeters,
+  });
+  editCrop();
+}
+
+function formatMeters(value) {
+  return String(Number(value.toFixed(2)));
+}
+
+function setCropSize(width, depth) {
+  info.cropSize = formatMeters(width) + " × " + formatMeters(depth);
+}
+
 function syncView() {
   info.width = mountain.widthMeters;
   info.depth = mountain.depthMeters;
@@ -244,17 +415,17 @@ function syncView() {
   info.vertexCount = mountain.mesh.geometry.getAttribute("position").count;
 
   const geo = mountain.heightField.geo;
-  info.originE = geo ? String(Math.round(geo.originX)) : "—";
-  info.originN = geo ? String(Math.round(geo.originY)) : "—";
+  info.originE = geo ? formatMeters(geo.originX) : "—";
+  info.originN = geo ? formatMeters(geo.originY) : "—";
 
   const size = Math.max(info.width, info.depth);
   if (gridSize !== size) {
     disposeGrid();
     gridSize = size;
     grid = new THREE.GridHelper(gridSize, 16, 0x888888, 0xaaaaaa);
-    grid.position.y = -1;
     scene.add(grid);
   }
+  grid.position.y = (mountain.bottomY ?? 0) - 1;
 
   const tile = displayedDem?.tile;
   if (framedTile !== tile || framedWidth !== info.width || framedDepth !== info.depth) {
@@ -266,7 +437,8 @@ function syncView() {
 }
 
 function reframeCamera(size) {
-  const relief = (mountain.maxElevation - mountain.minElevation) * mountain.heightScale;
+  const bottom = mountain.bottomY ?? 0;
+  const relief = (mountain.maxElevation - mountain.minElevation) * mountain.heightScale - bottom;
   const radius = Math.hypot(mountain.widthMeters, mountain.depthMeters, relief) / 2;
   const verticalHalfFov = THREE.MathUtils.degToRad(camera.fov / 2);
   const horizontalHalfFov = Math.atan(Math.tan(verticalHalfFov) * camera.aspect);
@@ -288,7 +460,7 @@ function reframeCamera(size) {
   // Equal sample counts let us compare the sums directly.
   const x = west < east ? -1 : 1;
   const z = north < south ? -1 : 1;
-  controls.target.set(0, relief / 2, 0);
+  controls.target.set(0, bottom + relief / 2, 0);
   camera.position.set(x, 0.7, z).setLength(distance).add(controls.target);
   camera.near = size / 1000;
   camera.far = distance + size * 10 + radius;
@@ -304,16 +476,21 @@ function disposeGrid() {
 }
 
 async function downloadGLB() {
-  const filename = displayedDem
-    ? `mountain-${displayedDem.tile}-${displayedDem.dataResolution}.glb`
-    : `mountain-seed${sourceParams.seed}.glb`;
+  const base = displayedDem
+    ? `mountain-${displayedDem.tile}-${displayedDem.dataResolution}`
+    : `mountain-seed${sourceParams.seed}`;
+  const suffix = cropParams.cropped
+    ? `-crop-${formatMeters(mountain.widthMeters)}x${formatMeters(mountain.depthMeters)}m`
+    : "";
+
+  const baseSuffix = meshParams.solid ? `-base${meshParams.baseDepth}m` : "";
 
   try {
     const blob = await mountain.exportGLB();
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = filename;
+    link.download = base + suffix + baseSuffix + ".glb";
     try {
       link.click();
     } finally {
@@ -340,6 +517,13 @@ function dispose() {
   requestId++;
   renderer.setAnimationLoop(null);
   window.removeEventListener("resize", resize);
+  transformControls.dispose();
+  transformHelper.removeFromParent();
+  cropBox.removeFromParent();
+  cropFaces.geometry.dispose();
+  cropFaces.material.dispose();
+  cropEdges.geometry.dispose();
+  cropEdges.material.dispose();
   controls.dispose();
   gui.destroy();
   mountain.dispose();
@@ -349,6 +533,7 @@ function dispose() {
 }
 
 resize();
+setFullHeightField(fullHeightField, fullSegments);
 syncView();
 setSource();
 window.addEventListener("resize", resize);
