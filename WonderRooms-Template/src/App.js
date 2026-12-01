@@ -7,6 +7,7 @@ import RemoteControl from "./RemoteControl.js";
 // Animations des boutons : une classe par bouton (AnimColor = colorer la section).
 import AnimColor from "./anims/AnimColor.js";
 import AnimBlue from "./anims/blue/AnimBlue.js";
+import AnimGreen from "./anims/green/AnimGreen.js";
 
 export default class App {
   constructor() {
@@ -86,7 +87,7 @@ export default class App {
     const configs = [
       { id: "orange", color: "#e88b35", side: -1, row: 0 },
       { id: "pink", color: "#f078a8", side: -1, row: 1 },
-      { id: "green", color: "#7ec96a", side: -1, row: 2 },
+      { id: "green", color: "#7ec96a", side: -1, row: 2, Anim: AnimGreen },
       { id: "black", color: "#14161b", side: 1, row: 0 },
       { id: "blue", color: "#3a86e8", side: 1, row: 1, Anim: AnimBlue },
       { id: "red", color: "#e04848", side: 1, row: 2 },
@@ -195,7 +196,13 @@ export default class App {
     }));
 
     // 8,6 unités de large : marge de 0,4 avec le bord de la dalle (9,4), coins arrondis compris.
-    this.mountain = new MountainModel({ file: "moutain-test.glb", width: 8.6, sections });
+    // Modèle tourné de 90° dans le sens horaire (vu du dessus).
+    this.mountain = new MountainModel({
+      file: "moutain-test.glb",
+      width: 8.6,
+      rotation: -Math.PI / 2,
+      sections,
+    });
     this.scene.add(this.mountain.group);
   }
 

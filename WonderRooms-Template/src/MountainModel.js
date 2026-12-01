@@ -9,7 +9,9 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 // (c'est ce que font les animations des boutons, dans src/anims/).
 // Nécessite `renderer.localClippingEnabled = true`.
 export default class MountainModel {
-  constructor({ file, width = 5.6, x = 0, z = 0, sections = [] }) {
+  // `rotation` : rotation du modèle autour de l'axe vertical, en radians (négatif = sens
+  // horaire vu du dessus). Appliquée avant le découpage : les sections restent fixes.
+  constructor({ file, width = 5.6, x = 0, z = 0, rotation = 0, sections = [] }) {
     this.group = new THREE.Group();
     this.group.position.set(x, 0, z);
     this.disposed = false;
@@ -25,9 +27,11 @@ export default class MountainModel {
     new GLTFLoader().load(file, (gltf) => {
       if (this.disposed) return;
       const model = gltf.scene;
+      model.rotation.y = rotation;
 
       // Le modèle est en mètres (6 × 6 km) : on le ramène à `width` unités de large,
       // centré sur la dalle et posé à y = 0, en gardant les proportions réelles.
+      // La boîte englobante tient compte de la rotation.
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
       const center = box.getCenter(new THREE.Vector3());
@@ -146,6 +150,15 @@ export default class MountainModel {
   // Matériaux d'une section (un par mesh), pour en changer l'aspect ; vides avant `ready`.
   getSectionMaterials(id) {
     return this.sections.get(id)?.materials ?? [];
+  }
+
+  // Meshes d'une section (pour leur donner un matériau d'ombre, par ex.) ; vide avant `ready`.
+  getSectionMeshes(id) {
+    const meshes = [];
+    this.sections.get(id)?.model?.traverse((child) => {
+      if (child.isMesh) meshes.push(child);
+    });
+    return meshes;
   }
 
   // Couleur d'une section ; `null` rend la couleur d'origine du modèle (gris).
