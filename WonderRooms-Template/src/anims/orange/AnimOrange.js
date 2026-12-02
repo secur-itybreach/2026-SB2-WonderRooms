@@ -4,7 +4,7 @@ import SectionSlime from "./SectionSlime.js";
 import SlimeBody from "./SlimeBody.js";
 import SlimeEyes from "./SlimeEyes.js";
 import { createSlimeUniforms } from "./SlimeShading.js";
-import { Timeline, bump, easeInOutCubic, easeInOutSine, segment, smootherstep } from "../shared/Motion.js";
+import { Timeline, bump, easeInOutSine, segment, smootherstep } from "../shared/Motion.js";
 
 const BODY_FILE = "monster-body.glb";
 const EYE_FILE = "monster-eye.glb";
@@ -12,19 +12,27 @@ const EYE_FILE = "monster-eye.glb";
 // scaled down 1000× (1 Blender unit = 1000 units of the mountain GLB).
 const BLENDER_SCALE = 1000;
 
-// Timeline (0 → 1 in, played backwards out):
-// slime spreads over the section from its peak [0, TINT_END], the section melts into the first
-// frame of monster-body.glb [MELT_START, SWAP], the body takes over and plays its clip
-// [SWAP, GROW_END] while turning translucent [SWAP, CLEAR_END], then idles (bob + eyes) from IDLE_START.
-const DURATION_IN = 6.2;
-const DURATION_OUT = 4.6;
-const TINT_END = 0.18;
-const MELT_START = 0.1;
-const SWAP = 0.3;
-const CLEAR_END = 0.38;
-const GROW_END = 0.87;
-const IDLE_START = 0.8;
+// Phases of the in-animation, in seconds. The out-animation plays them backwards, `outSpeed`× faster.
+const TIMING = {
+  color: 1.8, // the section fades to the orange slime colour and turns see-through
+  overlap: 1.6, // the melt starts this long before the colour has finished
+  morph: 2.55, // the section melts into the body's pose at CLIP_START, then the body takes over
+  grow: 2.74, // monster-body.glb clip from CLIP_START to its end (2.74 s = speed animated in Blender)
+  settle: 0.8, // after the growth, until the idle bob and eye rolls are at full strength
+  outSpeed: 1.35,
+};
+// The clip barely moves during its first second (only "Smooth.001"): the section melts straight into
+// the clip's pose at this time (seconds) and the growth starts from there, so there is no pause.
+const CLIP_START = 0.8;
+// Speed of the melt when it hands over to the growth (0 = eases to a stop, 1 = average speed).
+const MELT_END_SPEED = 0.8;
 const BULGE = 0.03;
+
+// Slime transparency where the skin faces the camera (0 = invisible, 1 = opaque).
+// null = use the alpha of the material in monster-body.glb.
+const SLIME_ALPHA = 0.95;
+// How much the skin turns opaque towards its silhouette (0 = same transparency everywhere).
+const SLIME_EDGE = 1;
 
 // Eyes from the Blender scene: start inside the block, end under the skin of the grown monster
 // (Blender units), radius, and when they rise during the clip (seconds).
@@ -49,7 +57,8 @@ export default class AnimOrange {
     this.active = false;
     this.disposed = false;
     this.camera = camera;
-    this.timeline = new Timeline({ durationIn: DURATION_IN, durationOut: DURATION_OUT });
+    this.phase = phases();
+    this.timeline = new Timeline({ durationIn: this.phase.total, durationOut: this.phase.total / TIMING.outSpeed });
     this.time = 0;
     this.uniforms = createSlimeUniforms();
     this.viewer = new THREE.Vector3();
@@ -68,7 +77,9 @@ export default class AnimOrange {
     this.root.matrixAutoUpdate = false;
     this.root.matrix.copy(mountain.sourceMatrix).scale(new THREE.Vector3().setScalar(BLENDER_SCALE));
     this.root.visible = false;
-    this.body = new SlimeBody({ gltf: bodyGltf, uniforms });
+    this.body = new SlimeBody({ gltf: bodyGltf, uniforms, start: CLIP_START });
+    if (SLIME_ALPHA !== null) uniforms.slimeCenterAlpha.value = SLIME_ALPHA;
+    uniforms.slimeEdge.value = SLIME_EDGE;
     this.eyes = new SlimeEyes({ gltf: eyeGltf, body: this.body, placements: this.eyePlacements() });
     this.root.add(this.body.mesh, this.eyes.group);
     mountain.group.add(this.root);
@@ -112,27 +123,30 @@ export default class AnimOrange {
 
   update(delta) {
     if (!this.section) return;
+    const { phase } = this;
     const moving = this.timeline.update(this.active, delta);
     if (!moving && this.timeline.value === 0) return;
     const progress = this.timeline.value;
+    const seconds = progress * phase.total;
     this.time += delta;
     const { uniforms } = this;
     uniforms.slimeTime.value = this.time;
 
-    const tint = easeInOutSine(segment(progress, 0, TINT_END));
-    uniforms.slimeFront.value = THREE.MathUtils.lerp(-0.15, 1.25, tint);
-    const melt = easeInOutCubic(segment(progress, MELT_START, SWAP));
+    const tint = easeInOutSine(segment(seconds, 0, phase.color));
+    uniforms.slimeTint.value = tint;
+    uniforms.slimeClear.value = tint;
+    const melt = easeIntoGrowth(segment(seconds, phase.meltStart, phase.swap));
     uniforms.slimeMorph.value = melt;
     uniforms.slimeBulge.value = BULGE * bump(melt);
-    const grown = progress >= SWAP;
+    const grown = seconds >= phase.swap;
     this.section.show(progress === 0 ? "original" : grown ? "none" : "slime");
     this.section.setWalls(melt > 0);
-    this.root.visible = grown;
-    if (!grown) return;
+    // The eyes already wait inside the section while it turns see-through; the body takes over at the swap.
+    this.root.visible = progress > 0;
+    this.body.mesh.visible = grown;
 
-    const clipTime = segment(progress, SWAP, GROW_END) * this.body.duration;
-    const idle = smootherstep(segment(progress, IDLE_START, 1));
-    uniforms.slimeClear.value = easeInOutSine(segment(progress, SWAP, CLEAR_END));
+    const clipTime = THREE.MathUtils.lerp(this.body.start, this.body.duration, segment(seconds, phase.swap, phase.growEnd));
+    const idle = smootherstep(segment(seconds, phase.idleStart, phase.total));
     this.body.setPose(clipTime, idle, this.time);
     this.camera.getWorldDirection(this.viewer).negate().transformDirection(this.toBody);
     this.eyes.update({ time: clipTime, idle, delta, viewer: this.viewer });
@@ -147,4 +161,20 @@ export default class AnimOrange {
     this.root.removeFromParent();
     this.section = null;
   }
+}
+
+/** Start/end of each phase in seconds, from TIMING. */
+function phases() {
+  const { color, overlap, morph, grow, settle } = TIMING;
+  const meltStart = Math.max(0, color - overlap);
+  // The body only takes over once the colour change is complete, so both look the same.
+  const swap = Math.max(meltStart + morph, color);
+  const growEnd = swap + grow;
+  const total = growEnd + settle;
+  return { color, meltStart, swap, growEnd, idleStart: Math.max(swap, growEnd - settle / 2), total };
+}
+
+/** Starts gently like an ease-in-out, but still moves at MELT_END_SPEED when it ends. */
+function easeIntoGrowth(t) {
+  return (MELT_END_SPEED - 2) * t ** 3 + (3 - MELT_END_SPEED) * t ** 2;
 }

@@ -14,8 +14,8 @@ const { clamp, lerp } = THREE.MathUtils;
 /**
  * Stand-in for a mountain section that can turn into slime and melt into another shape.
  * It is a closed copy of the section (its open sides towards the neighbours get walls) whose
- * vertices each know where they land on `surface`, the first frame of the monster body.
- * While shown, the original section is hidden; both look identical until the slime spreads.
+ * vertices each know where they land on `surface`, the pose the monster body takes over from.
+ * While shown, the original section is hidden; both look identical until the colour changes.
  */
 export default class SectionSlime {
   constructor({ mountain, sectionId, surface, uniforms }) {
@@ -91,8 +91,7 @@ export default class SectionSlime {
     }
     groups.push({ start: wallStart, count: indices.length - wallStart, material: this.wallMaterial });
 
-    const { target, targetNormal, peak } = mapOntoSurface({ position, kind, bounds, surface, heightAt });
-    uniforms.slimePeak.value = peak;
+    const { target, targetNormal } = mapOntoSurface({ position, kind, bounds, surface, heightAt });
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
@@ -111,11 +110,29 @@ export default class SectionSlime {
     this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;
+    this.mesh.renderOrder = 2;
     mountain.group.add(this.mesh);
+
+    // Depth pre-pass: once see-through, only the outer skin gets blended, not the folds behind it.
+    const skin = () => patchSlime(
+      new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true, clippingPlanes: this.materials[0].clippingPlanes }),
+      uniforms,
+      { deform: true, depthOnly: true },
+    );
+    this.skinMaterial = skin();
+    this.wallSkinMaterial = skin();
+    this.wallSkinMaterial.visible = false;
+    this.skin = new THREE.Mesh(geometry, groups.map(({ material }) =>
+      (material === this.wallMaterial ? this.wallSkinMaterial : this.skinMaterial)));
+    this.skin.name = "SectionSlimeDepth";
+    this.skin.frustumCulled = false;
+    this.skin.renderOrder = 1;
+    this.mesh.add(this.skin);
   }
 
   addMaterial(source, uniforms) {
-    const material = patchSlime(source.clone(), uniforms, { deform: true, sweep: true });
+    const material = patchSlime(source.clone(), uniforms, { deform: true, fade: true, translucent: true });
+    material.transparent = true;
     this.materials.push(material);
     return material;
   }
@@ -129,6 +146,7 @@ export default class SectionSlime {
   /** Walls that close the section towards its neighbours (hidden there until the shape moves). */
   setWalls(visible) {
     this.wallMaterial.visible = visible;
+    this.wallSkinMaterial.visible = visible;
   }
 
   dispose() {
@@ -137,6 +155,8 @@ export default class SectionSlime {
     this.mesh.geometry.dispose();
     for (const material of this.materials) material.dispose();
     this.depthMaterial.dispose();
+    this.skinMaterial.dispose();
+    this.wallSkinMaterial.dispose();
   }
 }
 
@@ -155,13 +175,10 @@ function mapOntoSurface({ position, kind, bounds, surface, heightAt }) {
 
   const columnKey = (x, z) => `${Math.round(x * 1e5)},${Math.round(z * 1e5)}`;
   const columns = new Map();
-  let peak = 0;
   for (let index = 0; index < count; index++) {
     if (kind[index] !== TOP) continue;
-    const y = position[index * 3 + 1];
     const key = columnKey(position[index * 3], position[index * 3 + 2]);
-    columns.set(key, Math.max(columns.get(key) ?? -Infinity, y));
-    peak = Math.max(peak, y);
+    columns.set(key, Math.max(columns.get(key) ?? -Infinity, position[index * 3 + 1]));
   }
 
   const hit = { y: 0, normal: new THREE.Vector3() };
@@ -185,12 +202,12 @@ function mapOntoSurface({ position, kind, bounds, surface, heightAt }) {
     } else {
       const column = columns.get(columnKey(x, z)) ?? heightAt(x, z);
       point.y = lerp(min.y, hit.y, clamp(y / Math.max(column, 1e-6), 0, 1));
-      closest.find(point, normal);
+      closest.find(point, normal, point);
     }
     point.toArray(target, index * 3);
     normal.toArray(targetNormal, index * 3);
   }
-  return { target, targetNormal, peak };
+  return { target, targetNormal };
 }
 
 class TopLookup {

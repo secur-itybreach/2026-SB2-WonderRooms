@@ -21,7 +21,8 @@ const _bary = new THREE.Vector3();
  * Positions are kept in the GLB's world space (Blender units); the caller places `mesh`.
  */
 export default class SlimeBody {
-  constructor({ gltf, uniforms }) {
+  /** `start`: clip time (s) of the pose the body takes over from (`rest`). */
+  constructor({ gltf, uniforms, start = 0 }) {
     gltf.scene.updateMatrixWorld(true);
     let source = null;
     gltf.scene.traverse((object) => {
@@ -92,7 +93,8 @@ export default class SlimeBody {
       center: box.getCenter(new THREE.Vector3()),
       position: this.position.array.slice(),
     };
-    this.setPose(0);
+    this.start = clamp(start, 0, this.duration);
+    this.setPose(this.start);
     this.rest = { position: this.position.array.slice(), normal: this.normal.array.slice() };
   }
 

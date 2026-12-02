@@ -8,19 +8,17 @@ const SPECK_RATE = 0.035;
 const SPECK_STRENGTH = 0.55;
 const ROUGHNESS = 0.3;
 const RIM = 0.5;
-const FRONT_FEATHER = 0.08;
-const FRONT_GLOW = 0.45;
 
 export function createSlimeUniforms() {
   return {
     slimeColor: { value: new THREE.Color(0xe77700) },
-    slimeFront: { value: -1 },
-    slimePeak: { value: 1 },
+    slimeTint: { value: 0 },
     slimeMorph: { value: 0 },
     slimeBulge: { value: 0 },
     slimeTime: { value: 0 },
     slimeClear: { value: 0 },
     slimeCenterAlpha: { value: 0.6 },
+    slimeEdge: { value: 1 },
   };
 }
 
@@ -61,10 +59,10 @@ const DEFORM_POSITION = /* glsl */ `
 /**
  * Patches a MeshStandardMaterial (or a MeshDepthMaterial with `depthOnly`) with the slime look.
  *  - `deform`: geometry carries `slimeTarget` / `slimeTargetNormal` and melts towards them.
- *  - `sweep`: the slime spreads from the peak down, driven by `slimeFront` (section only).
+ *  - `fade`: the material turns into slime following `slimeTint` (section only).
  *  - `translucent`: opacity follows `slimeClear` (body only).
  */
-export function patchSlime(material, uniforms, { deform = false, sweep = false, translucent = false, depthOnly = false } = {}) {
+export function patchSlime(material, uniforms, { deform = false, fade = false, translucent = false, depthOnly = false } = {}) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     let vertex = shader.vertexShader;
@@ -83,30 +81,22 @@ export function patchSlime(material, uniforms, { deform = false, sweep = false, 
     }
     vertex = vertex.replace(
       "#include <project_vertex>",
-      `#include <project_vertex>\nslimeWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;${sweep ? "\nslimeHeight = position.y;" : ""}`,
+      "#include <project_vertex>\nslimeWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;",
     );
-    shader.vertexShader = `varying vec3 slimeWorld;\n${sweep ? "varying float slimeHeight;\n" : ""}${deform ? DEFORM : ""}\n${vertex}`;
+    shader.vertexShader = `varying vec3 slimeWorld;\n${deform ? DEFORM : ""}\n${vertex}`;
 
-    const amount = sweep
-      ? `
-        float slimeDepth = 1.0 - slimeHeight / slimePeak
-          + 0.07 * sin(slimeWorld.x * 8.0 + 1.3) * sin(slimeWorld.z * 7.0 + 0.4)
-          + 0.03 * sin(slimeWorld.x * 23.0 - slimeWorld.z * 19.0);
-        float slimeAmount = 1.0 - smoothstep(slimeFront - ${FRONT_FEATHER}, slimeFront, slimeDepth);
-        float slimeEdge = slimeAmount * (1.0 - slimeAmount) * 4.0;`
-      : "float slimeAmount = 1.0;\nfloat slimeEdge = 0.0;";
     const alpha = translucent
-      ? "diffuseColor.a = mix(1.0, mix(slimeCenterAlpha, 1.0, pow(1.0 - slimeFacing, 2.0)), slimeClear);"
+      ? "diffuseColor.a = mix(1.0, mix(slimeCenterAlpha, 1.0, clamp(slimeEdge * pow(1.0 - slimeFacing, 2.0), 0.0, 1.0)), slimeClear);"
       : "";
     shader.fragmentShader = `
       ${COMMON}
-      ${sweep ? "uniform float slimeFront;\nuniform float slimePeak;\nvarying float slimeHeight;" : ""}
-      ${translucent ? "uniform float slimeClear;\nuniform float slimeCenterAlpha;" : ""}
+      ${fade ? "uniform float slimeTint;" : ""}
+      ${translucent ? "uniform float slimeClear;\nuniform float slimeCenterAlpha;\nuniform float slimeEdge;" : ""}
       ${shader.fragmentShader
         .replace(
           "#include <map_fragment>",
           `#include <map_fragment>
-          ${amount}
+          float slimeAmount = ${fade ? "slimeTint" : "1.0"};
           diffuseColor.rgb = mix(diffuseColor.rgb, slimeAlbedo(slimeWorld), slimeAmount);`,
         )
         .replace(
@@ -120,13 +110,12 @@ export function patchSlime(material, uniforms, { deform = false, sweep = false, 
           `vec3 slimeView = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(vViewPosition);
           float slimeFacing = clamp(dot(normal, slimeView), 0.0, 1.0);
           outgoingLight += slimeColor * pow(1.0 - slimeFacing, 2.5) * ${RIM} * slimeAmount;
-          outgoingLight += vec3(1.0, 0.78, 0.5) * slimeEdge * ${FRONT_GLOW};
           ${alpha}
           #include <opaque_fragment>`,
         )}
     `;
   };
-  const key = `slime-${deform}-${sweep}-${translucent}-${depthOnly}`;
+  const key = `slime-${deform}-${fade}-${translucent}-${depthOnly}`;
   material.customProgramCacheKey = () => key;
   material.needsUpdate = true;
   return material;
