@@ -26,3 +26,6 @@ dist-ssr
 # Identifiants Firebase (copier config/firebaseCredentials.example.js)
 config/firebaseCredentials.js
 config/firebaseConfig.js
+
+# Session notes (local only)
+src/Test/documentation/session-animations.md

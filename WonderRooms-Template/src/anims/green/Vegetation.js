@@ -2,16 +2,6 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { slabDistance } from "./GroundEffect.js";
 
-// Végétation de la section verte : sapins, feuillus, buissons, touffes d'herbe et fleurs,
-// une InstancedMesh par espèce. Chaque plante pousse quand le front d'herbe du sol
-// (`ground.growAt`) l'atteint, se balance au vent, s'aplatit sous la dalle du parking et se
-// couche autour d'elle au moment de l'impact. Les plantes suivent le sol écrasé.
-// `group` est à ajouter dans `mountain.group` (mêmes coordonnées locales).
-
-// height : hauteur en unités de la scène ; spacing : distance minimale entre deux arbres ;
-// minUp : composante verticale minimale de la normale du sol (refuse les pentes raides) ;
-// delay : retard (en croissance, 0 à 1) après l'arrivée de l'herbe ; grow : durée de pousse ;
-// sway : amplitude du balancement au vent, en radians.
 const SPECIES = [
   { shape: "pine", count: 90, height: [0.2, 0.34], spacing: 0.11, minUp: 0.8, delay: [0.1, 0.24], grow: 0.22, sway: 0.03, shadow: true },
   { shape: "tree", count: 55, height: [0.16, 0.26], spacing: 0.12, minUp: 0.8, delay: [0.12, 0.26], grow: 0.22, sway: 0.035, shadow: true },
@@ -32,8 +22,7 @@ const SPECIES = [
 ];
 
 const WIND = new THREE.Vector2(0.8, 0.6);
-const BLAST_RADIUS = 0.5; // les plantes à moins de cette distance de la dalle se couchent
-// Teinte (multipliée aux couleurs des sommets) d'une plante écrasée : vert → brun sec.
+const BLAST_RADIUS = 0.5;
 const CRUSHED_TINT = new THREE.Color().setRGB(3, 0.75, 0.4);
 
 export default class Vegetation {
@@ -49,7 +38,6 @@ export default class Vegetation {
       roughness: 0.85,
     });
 
-    // Les arbres de toutes les espèces se partagent l'espace (pas de troncs collés).
     this.placed = [];
     this.species = SPECIES.map((def) => {
       const plants = this.place(def, bounds, margin);
@@ -58,12 +46,10 @@ export default class Vegetation {
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.castShadow = def.shadow;
       mesh.receiveShadow = true;
-      mesh.frustumCulled = false; // les instances bougent : pas de boîte englobante fixe
+      mesh.frustumCulled = false;
       const color = new THREE.Color();
       const { randFloat } = THREE.MathUtils;
       plants.forEach((plant, i) => {
-        // La couleur d'instance multiplie celle des sommets : légères variations de teinte
-        // d'une plante à l'autre (plus jaune, plus bleutée…), ou couleur de la fleur.
         if (def.colors) color.set(def.colors[Math.floor(Math.random() * def.colors.length)]);
         else color.setRGB(randFloat(0.85, 1.05), randFloat(0.9, 1.05), randFloat(0.8, 1));
         plant.color = color.clone();
@@ -84,7 +70,6 @@ export default class Vegetation {
     this.up = new THREE.Vector3(0, 1, 0);
   }
 
-  // Tire des positions au hasard dans la section, sur les pentes assez douces.
   place(def, bounds, margin) {
     const plants = [];
     const e = 0.03;
@@ -108,13 +93,13 @@ export default class Vegetation {
         y,
         height,
         width: height * THREE.MathUtils.randFloat(0.85, 1.15),
-        radius: height * 0.25, // demi-largeur approximative de la couronne
+        radius: height * 0.25,
         yaw: Math.random() * Math.PI * 2,
         rest: new THREE.Vector2(THREE.MathUtils.randFloatSpread(0.12), THREE.MathUtils.randFloatSpread(0.12)),
         start: this.ground.growAt(x, z) + THREE.MathUtils.randFloat(...def.delay),
         phase: Math.random() * Math.PI * 2,
-        squash: 1, // 1 = debout, ~0 = aplatie par la dalle
-        bend: 0, // inclinaison due au souffle de l'impact, en radians
+        squash: 1,
+        bend: 0,
         bendTarget: 0,
         bendDir: new THREE.Vector2(),
       });
@@ -122,33 +107,27 @@ export default class Vegetation {
     return plants;
   }
 
-  // Au moment de l'impact : les plantes autour de la dalle se couchent vers l'extérieur.
   blast(slab) {
     for (const { plants } of this.species) {
       for (const plant of plants) {
         const d = slabDistance(slab, plant.x, plant.z);
         if (d <= plant.radius || d >= BLAST_RADIUS) continue;
         plant.bendTarget = Math.max(plant.bendTarget, 1.1 * (1 - d / BLAST_RADIUS) ** 1.5);
-        // Direction : depuis le point le plus proche du bord de la dalle vers la plante.
         const dx = plant.x - slab.x;
         const dz = plant.z - slab.z;
         const lx = slab.cos * dx - slab.sin * dz;
         const lz = slab.sin * dx + slab.cos * dz;
         const ox = lx - THREE.MathUtils.clamp(lx, -slab.halfX, slab.halfX);
         const oz = lz - THREE.MathUtils.clamp(lz, -slab.halfZ, slab.halfZ);
-        // Retour dans le repère local de la montagne (rotation de la dalle autour de Y).
         plant.bendDir.set(slab.cos * ox + slab.sin * oz, -slab.sin * ox + slab.cos * oz).normalize();
       }
     }
   }
 
-  // `growth` : croissance de 0 à 1 ; `slab` : dalle présente ({ x, z, cos, sin, halfX, halfZ,
-  // bottom }) ou `null` ; `recover` : les plantes écrasées se redressent.
   update(delta, growth, slab, recover) {
     this.time += delta;
     this.group.visible = growth > 0;
     if (growth <= 0) {
-      // Tout a disparu : les plantes repoussent intactes la prochaine fois.
       if (!this.reset) for (const { plants } of this.species) plants.forEach(resetPlant);
       this.reset = true;
       return;
@@ -166,7 +145,6 @@ export default class Vegetation {
         }
         const base = this.ground.heightAt(plant.x, plant.z) ?? plant.y;
 
-        // Sous la dalle : la plante est aplatie à mesure que la dalle descend.
         if (slab && slabDistance(slab, plant.x, plant.z) < plant.radius) {
           const top = plant.height * size;
           plant.squash = Math.min(plant.squash, Math.max((slab.bottom - base) / top, 0.04));
@@ -174,22 +152,18 @@ export default class Vegetation {
           plant.squash = Math.min(1, plant.squash + delta * 0.6);
           plant.bendTarget = 0;
         }
-        // Coup de fouet rapide à l'impact, retour lent.
         const rate = plant.bendTarget > plant.bend ? 14 : 2;
         plant.bend = THREE.MathUtils.damp(plant.bend, plant.bendTarget, rate, delta);
 
-        // Inclinaison : penché au repos + vent en rafales + souffle de l'impact.
         const gust = 0.6 + 0.4 * Math.sin(this.time * 0.37 + plant.x * 1.3);
         const wind = Math.sin(this.time * 2.1 + plant.phase) * def.sway * gust * plant.squash;
         const leanX = plant.rest.x + WIND.x * wind + plant.bendDir.x * plant.bend;
         const leanZ = plant.rest.y + WIND.y * wind + plant.bendDir.y * plant.bend;
         const angle = Math.hypot(leanX, leanZ);
-        // Axe horizontal perpendiculaire à la direction de l'inclinaison.
         this.quaternion.setFromAxisAngle(this.axis.set(leanZ, 0, -leanX).normalize(), angle);
         if (angle < 1e-5) this.quaternion.identity();
         this.quaternion.multiply(this.yaw.setFromAxisAngle(this.up, plant.yaw));
 
-        // Une plante écrasée brunit (et reverdit en se redressant).
         if (plant.squash < 1 || plant.crushed) {
           this.tint.setRGB(1, 1, 1).lerp(CRUSHED_TINT, (1 - plant.squash) * 0.8);
           mesh.setColorAt(i, this.color.copy(plant.color).multiply(this.tint));
@@ -197,10 +171,8 @@ export default class Vegetation {
           colorsChanged = true;
         }
 
-        // Une plante aplatie s'étale un peu.
         const spread = 1 + (1 - plant.squash) * 0.35;
         this.scale.set(plant.width * size * spread, plant.height * size * plant.squash, plant.width * size * spread);
-        // Base légèrement enfoncée : la carte des hauteurs suit le haut du relief.
         this.position.set(plant.x, base - plant.height * 0.06, plant.z);
         mesh.setMatrixAt(i, this.matrix.compose(this.position, this.quaternion, this.scale));
       });
@@ -212,7 +184,7 @@ export default class Vegetation {
   dispose() {
     for (const { mesh } of this.species) {
       mesh.geometry.dispose();
-      mesh.dispose(); // libère les matrices et couleurs d'instances
+      mesh.dispose();
     }
     this.material.dispose();
     this.group.removeFromParent();
@@ -225,13 +197,11 @@ function resetPlant(plant) {
   plant.bendTarget = 0;
 }
 
-// Croissance avec un léger dépassement (la plante « jaillit » puis se pose).
 function easeOutBack(t) {
   const c = 1.7;
   return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2;
 }
 
-// Formes low-poly de hauteur 1, base à y = 0, couleurs par sommet.
 function createShape(shape) {
   const parts = [];
   const add = (geometry, color, x = 0, y = 0, z = 0) => {
@@ -271,7 +241,6 @@ function createShape(shape) {
   return geometry;
 }
 
-// Géométrie non indexée avec un attribut de couleur uni (pour fusionner les morceaux).
 function paint(geometry, color) {
   const result = geometry.index ? geometry.toNonIndexed() : geometry;
   if (result !== geometry) geometry.dispose();

@@ -1,9 +1,5 @@
 import * as THREE from "three";
 
-// Nuage de poussière et débris (feuilles, mottes de terre) projetés tout autour de la dalle
-// quand elle touche le sol. Particules instanciées, simulées sur le CPU.
-// `group` est à ajouter dans `mountain.group` (coordonnées locales). `heightAt(x, z)` :
-// hauteur du sol (écrasé), pour que les débris s'y posent.
 export default class DustBurst {
   constructor({ heightAt, maxDust = 160, maxDebris = 140 }) {
     this.heightAt = heightAt;
@@ -28,8 +24,6 @@ export default class DustBurst {
     this.color = new THREE.Color();
   }
 
-  // Projette poussière et débris depuis les bords de la dalle `slab` ({ x, z, cos, sin,
-  // halfX, halfZ }), posée à la hauteur `y`.
   burst(slab, y) {
     const { randFloat } = THREE.MathUtils;
     const palette = ["#3f7d3a", "#5aa04a", "#7cb84f", "#6e4b30", "#8a6a45"];
@@ -62,7 +56,6 @@ export default class DustBurst {
         landed: false,
       });
     }
-    // Pas plus de particules que d'instances : on garde les plus récentes.
     this.puffs.splice(0, Math.max(0, this.puffs.length - this.dust.instanceMatrix.count));
     this.pieces.splice(0, Math.max(0, this.pieces.length - this.debris.instanceMatrix.count));
   }
@@ -80,9 +73,8 @@ export default class DustBurst {
       const t = puff.age / puff.life;
       if (t >= 1) continue;
       puff.velocity.multiplyScalar(drag);
-      puff.velocity.y -= 0.3 * delta; // la poussière retombe doucement
+      puff.velocity.y -= 0.3 * delta;
       puff.position.addScaledVector(puff.velocity, delta);
-      // Le nuage gonfle en s'éloignant, puis se dissipe.
       const size = puff.size * (0.5 + 1.8 * Math.sqrt(t)) * (1 - THREE.MathUtils.smoothstep(t, 0.55, 1));
       const ground = this.heightAt(puff.position.x, puff.position.z);
       if (ground !== null) puff.position.y = Math.max(puff.position.y, ground + size * 0.4);
@@ -113,7 +105,6 @@ export default class DustBurst {
           piece.landed = true;
         }
       }
-      // Les débris posés rapetissent et disparaissent à la fin de leur vie.
       const size = piece.size * (1 - THREE.MathUtils.smoothstep(t, 0.7, 1));
       this.matrix.compose(piece.position, piece.quaternion, this.scale.setScalar(size));
       this.debris.setMatrixAt(alive, this.matrix);
@@ -132,7 +123,7 @@ export default class DustBurst {
     for (const mesh of [this.dust, this.debris]) {
       mesh.geometry.dispose();
       mesh.material.dispose();
-      mesh.dispose(); // libère les matrices et couleurs d'instances
+      mesh.dispose();
     }
     this.group.removeFromParent();
   }
@@ -141,15 +132,12 @@ export default class DustBurst {
 function createInstances(geometry, material, count) {
   const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  mesh.frustumCulled = false; // les particules bougent : pas de boîte englobante fixe
+  mesh.frustumCulled = false;
   mesh.count = 0;
-  // Crée l'attribut de couleur d'instance dès le départ (blanc = couleur du matériau).
   mesh.setColorAt(0, new THREE.Color(1, 1, 1));
   return mesh;
 }
 
-// Point au hasard sur le contour de la dalle et direction vers l'extérieur, en coordonnées
-// locales de la montagne.
 function edgePoint(slab) {
   const { halfX, halfZ } = slab;
   let u = Math.random() * 2 * (halfX + halfZ);
@@ -168,11 +156,9 @@ function edgePoint(slab) {
     lz = u - halfZ;
     nx = side;
   }
-  // Un peu d'éventail pour que le nuage ne parte pas en lignes droites.
   const angle = THREE.MathUtils.randFloatSpread(1.2);
   const fx = nx * Math.cos(angle) - nz * Math.sin(angle);
   const fz = nx * Math.sin(angle) + nz * Math.cos(angle);
-  // Rotation de la dalle autour de Y : local → coordonnées de la montagne.
   return {
     x: slab.x + slab.cos * lx + slab.sin * lz,
     z: slab.z - slab.sin * lx + slab.cos * lz,

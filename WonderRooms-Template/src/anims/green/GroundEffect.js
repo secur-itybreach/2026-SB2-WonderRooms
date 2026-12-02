@@ -1,31 +1,19 @@
 import * as THREE from "three";
 
-// Modifie le sol de la section verte de la montagne (ses matériaux, via onBeforeCompile) :
-// - de l'herbe gagne la roche pendant que `growth` va de 0 à 1, en suivant un front
-//   irrégulier (`growAt`), seulement sur les pentes douces ;
-// - la dalle du parking écrase le terrain : sous la dalle, le sol est plaqué contre son
-//   dessous ; autour, il remonte en cuvette jusqu'au terrain intact. La terre tassée devient
-//   brune.
-// La même déformation est appliquée à l'ombre de la section (matériau de profondeur) et
-// recalculée en JS (`heightAt`) pour poser végétation et débris sur le sol écrasé.
 export default class GroundEffect {
   constructor({
     mountain,
     sectionId,
-    falloff = 0.25, // largeur du bord arrondi de la cuvette, en unités de la scène
-    slope = 2.2, // pente des bords de la cuvette au-delà de `falloff`
-    edge = 0.2, // l'écrasement s'annule sur cette distance avant les bords de la section
+    falloff = 0.25,
+    slope = 2.2,
+    edge = 0.2,
   }) {
     this.mountain = mountain;
     this.falloff = falloff;
     this.slope = slope;
     this.edge = edge;
-    // Les calculs JS sont en coordonnées locales du groupe de la montagne, ceux des
-    // shaders en coordonnées monde : `origin` (position du groupe) fait le lien.
     this.origin = mountain.group.getWorldPosition(new THREE.Vector3());
     this.bounds = mountain.getSectionBounds(sectionId);
-    // Dalle en coordonnées locales : centre, orientation, demi-dimensions, hauteur du dessous
-    // et force de l'écrasement (0 = terrain intact, 1 = écrasé ; < 0 = rebond au-dessus).
     this.crush = { x: 0, z: 0, cos: 1, sin: 0, halfX: 0, halfZ: 0, bottom: 0, strength: 0 };
 
     const { xMin, xMax, zMin, zMax } = this.bounds;
@@ -62,7 +50,6 @@ export default class GroundEffect {
       material.needsUpdate = true;
     }
 
-    // Sans ce matériau, l'ombre du relief d'origine resterait là où le terrain est écrasé.
     this.depthMaterial = new THREE.MeshDepthMaterial();
     this.depthMaterial.customProgramCacheKey = () => "mountain-green-depth";
     this.depthMaterial.onBeforeCompile = (shader) => {
@@ -79,8 +66,6 @@ export default class GroundEffect {
     this.uniforms.uGrowth.value = growth;
   }
 
-  // `slab` : { x, z, cos, sin, halfX, halfZ } en coordonnées locales ; `bottom` : hauteur
-  // (locale) du dessous de la dalle ; `strength` : force de l'écrasement.
   setCrush(slab, bottom, strength) {
     const c = this.crush;
     Object.assign(c, {
@@ -101,8 +86,6 @@ export default class GroundEffect {
     u.uCrushStrength.value = strength;
   }
 
-  // Moment de la croissance (0 à 1) où l'herbe arrive en (x, z) : quelques sinus croisés
-  // donnent un front irrégulier. Même formule que greenGrowAt() dans le shader.
   growAt(x, z) {
     const px = x + this.origin.x;
     const pz = z + this.origin.z;
@@ -114,14 +97,12 @@ export default class GroundEffect {
     return 0.02 + 0.48 * THREE.MathUtils.clamp(n, 0, 1);
   }
 
-  // Hauteur du sol écrasé en (x, z), coordonnées locales ; `null` avant le chargement.
   heightAt(x, z) {
     const y = this.mountain.heightAt(x, z);
     if (y === null || this.crush.strength === 0) return y;
     return this.crushHeight(x, z, y);
   }
 
-  // Les fonctions suivantes reproduisent celles du shader (SHARED_PARS), en local.
   crushHeight(x, z, y) {
     const cap = this.capAt(x, z);
     const k = SMOOTH;
@@ -148,35 +129,30 @@ export default class GroundEffect {
       if (mesh.customDepthMaterial === this.depthMaterial) mesh.customDepthMaterial = undefined;
     }
     this.depthMaterial.dispose();
-    // Les matériaux de la section appartiennent à la montagne, qui les libère elle-même.
   }
 }
 
-// Distance signée d'un point (x, z) au rectangle de la dalle (< 0 : dessous).
 export function slabDistance(slab, x, z) {
   const dx = x - slab.x;
   const dz = z - slab.z;
-  // Dans le repère de la dalle (inverse de sa rotation autour de Y).
   const qx = Math.abs(slab.cos * dx - slab.sin * dz) - slab.halfX;
   const qz = Math.abs(slab.sin * dx + slab.cos * dz) - slab.halfZ;
   return Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0);
 }
 
-// Arrondi du pli entre le terrain intact et le terrain plaqué contre la dalle.
 const SMOOTH = 0.03;
 
-// Commun aux shaders : front de l'herbe et forme de l'écrasement (coordonnées monde).
-const SHARED_PARS = /* glsl */ `
+const SHARED_PARS = `
 uniform float uGrowth;
 uniform float uCrushStrength;
 uniform float uCrushBottom;
 uniform vec2 uCrushCenter;
-uniform vec2 uCrushRot; // cos, sin de l'orientation de la dalle
+uniform vec2 uCrushRot;
 uniform vec2 uCrushHalf;
 uniform float uCrushFalloff;
 uniform float uCrushSlope;
 uniform float uCrushEdge;
-uniform vec4 uCrushBounds; // xMin, xMax, zMin, zMax de la section
+uniform vec4 uCrushBounds;
 
 float greenGrowAt(vec2 p) {
   float n = 0.5
@@ -186,7 +162,6 @@ float greenGrowAt(vec2 p) {
   return 0.02 + 0.48 * clamp(n, 0.0, 1.0);
 }
 
-// Distance signée au rectangle de la dalle, dans le plan horizontal (< 0 : dessous).
 float crushBox(vec2 xz) {
   vec2 p = xz - uCrushCenter;
   p = vec2(uCrushRot.x * p.x - uCrushRot.y * p.y, uCrushRot.y * p.x + uCrushRot.x * p.y);
@@ -194,7 +169,6 @@ float crushBox(vec2 xz) {
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
 }
 
-// Hauteur maximale laissée par la dalle : son dessous, puis une cuvette qui remonte.
 float crushCap(vec2 xz) {
   float d = max(crushBox(xz), 0.0);
   float f = uCrushFalloff;
@@ -202,13 +176,11 @@ float crushCap(vec2 xz) {
   return uCrushBottom + uCrushSlope * rise;
 }
 
-// L'écrasement s'annule au bord de la section (pas de marche avec les voisines).
 float crushTaper(vec2 xz) {
   vec2 inside = min(xz - uCrushBounds.xz, uCrushBounds.yw - xz);
   return smoothstep(0.0, uCrushEdge, min(inside.x, inside.y));
 }
 
-// x : hauteur après écrasement ; y : part du sol plaqué contre la dalle (pour la normale).
 vec2 crushTerrain(vec3 world) {
   float cap = crushCap(world.xz);
   float k = ${SMOOTH.toFixed(3)};
@@ -219,15 +191,13 @@ vec2 crushTerrain(vec3 world) {
 }
 `;
 
-const VERTEX_PARS = /* glsl */ `
+const VERTEX_PARS = `
 varying vec3 vGreenPos;
 varying vec3 vGreenNormal;
 varying float vGreenPressed;
 `;
 
-// Calcule l'écrasement avant que la normale soit utilisée : là où le sol est plaqué contre
-// la cuvette, il prend la normale de la cuvette.
-const VERTEX_CRUSH = /* glsl */ `
+const VERTEX_CRUSH = `
 vec3 greenWorld = (modelMatrix * vec4(position, 1.0)).xyz;
 vec2 greenCrush = crushTerrain(greenWorld);
 float greenLift = greenCrush.x - greenWorld.y;
@@ -246,17 +216,16 @@ float greenLift = greenCrush.x - greenWorld.y;
 }
 `;
 
-// Déplace le sommet (en y monde, ramené dans le repère de l'objet).
-const VERTEX_LIFT = /* glsl */ `
+const VERTEX_LIFT = `
 transformed += inverse(mat3(modelMatrix)) * vec3(0.0, greenLift, 0.0);
 `;
 
-const VERTEX_MAIN = /* glsl */ `
+const VERTEX_MAIN = `
 vGreenPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
 vGreenPressed = -greenLift;
 `;
 
-const DEPTH_LIFT = /* glsl */ `
+const DEPTH_LIFT = `
 {
   vec3 greenWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
   float greenLift = crushTerrain(greenWorld).x - greenWorld.y;
@@ -264,7 +233,7 @@ const DEPTH_LIFT = /* glsl */ `
 }
 `;
 
-const FRAGMENT_PARS = /* glsl */ `
+const FRAGMENT_PARS = `
 uniform vec3 uGrassDark;
 uniform vec3 uGrassLight;
 uniform vec3 uDirt;
@@ -288,19 +257,15 @@ float greenNoise(vec2 p) {
 }
 `;
 
-const FRAGMENT_MAIN = /* glsl */ `
+const FRAGMENT_MAIN = `
 {
-  // Herbe : arrive quand la croissance dépasse greenGrowAt, seulement sur les pentes douces.
-  // L'orientation réelle de la face (après écrasement) évite de verdir une falaise enfoncée.
   float growAt = greenGrowAt(vGreenPos.xz);
   vec3 faceNormal = normalize(cross(dFdx(vGreenPos), dFdy(vGreenPos)));
   float upward = min(normalize(vGreenNormal).y, abs(faceNormal.y));
   float grass = smoothstep(growAt, growAt + 0.12, uGrowth) * smoothstep(0.55, 0.78, upward);
-  // Prairie tachetée : grandes taches claires et sombres, puis petites touffes.
   float shade = greenNoise(vGreenPos.xz * 5.0) * 0.65 + greenNoise(vGreenPos.xz * 26.0) * 0.35;
   diffuseColor.rgb = mix(diffuseColor.rgb, mix(uGrassDark, uGrassLight, shade), grass);
 
-  // Terre tassée là où la dalle a enfoncé le sol.
   float pressed = smoothstep(0.0, 0.05, vGreenPressed);
   float clods = greenNoise(vGreenPos.xz * 40.0);
   diffuseColor.rgb = mix(diffuseColor.rgb, uDirt * (0.8 + 0.4 * clods), pressed * 0.85);

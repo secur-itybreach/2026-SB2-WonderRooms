@@ -11,13 +11,11 @@ export default class FloorTexture extends THREE.CanvasTexture {
   }
 
   static createCanvas() {
-    // Un grain légèrement crème donne au sol un aspect mat et chaleureux.
     const size = 256;
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = size;
     const context = canvas.getContext("2d");
     const image = context.createImageData(size, size);
-    // Une graine fixe reproduit le même grain à chaque démarrage.
     let seed = 42;
 
     for (let i = 0; i < image.data.length; i += 4) {

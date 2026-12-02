@@ -1,19 +1,13 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-// Dalle de parking (parking.glb) qui tombe du ciel, s'enfonce dans le terrain puis repart.
-// `group` est à ajouter dans `mountain.group` (mêmes coordonnées locales). Son origine est
-// au centre du dessous de la dalle : `bottom` = hauteur du dessous.
-//
-// États : "idle" (cachée dans le ciel) → drop() → "falling" → "pressing" (la dalle écrase le
-// terrain jusqu'à `spot.level`) → "landed" ; lift() → "rising" → "idle".
 export default class FallingParking {
   constructor({
     file,
-    width = 1.4, // plus grand côté de la dalle, en unités de la scène
-    dropHeight = 18, // hauteur de départ au-dessus du terrain (hors du cadre)
+    width = 1.4,
+    dropHeight = 18,
     gravity = 30,
-    liftAcceleration = 10, // accélération quand la dalle remonte
+    liftAcceleration = 10,
   }) {
     this.dropHeight = dropHeight;
     this.gravity = gravity;
@@ -21,7 +15,7 @@ export default class FallingParking {
 
     this.group = new THREE.Group();
     this.group.visible = false;
-    this.body = new THREE.Group(); // inclinaison pendant la chute, écrasement à l'impact
+    this.body = new THREE.Group();
     this.group.add(this.body);
 
     this.state = "idle";
@@ -29,7 +23,7 @@ export default class FallingParking {
     this.velocity = 0;
     this.timer = 0;
     this.squashTime = 0;
-    this.squashAmount = 0; // 0 : pas d'écrasement en cours
+    this.squashAmount = 0;
     this.tilt = new THREE.Vector2();
     this.halfX = width / 2;
     this.halfZ = width / 2;
@@ -43,7 +37,6 @@ export default class FallingParking {
       const center = box.getCenter(new THREE.Vector3());
       const scale = width / Math.max(size.x, size.z);
       model.scale.setScalar(scale);
-      // Centré en x/z, dessous à y = 0.
       model.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
       model.traverse((child) => {
         if (!child.isMesh) return;
@@ -61,13 +54,10 @@ export default class FallingParking {
     return this.group.position.y;
   }
 
-  // La dalle est au-dessus du terrain ou dessus (pas cachée, pas en train de repartir).
   get present() {
     return this.state === "falling" || this.state === "pressing" || this.state === "landed";
   }
 
-  // Lâche la dalle au-dessus de `spot` : { x, z, yaw, contact, level } en coordonnées locales.
-  // `contact` : hauteur où elle touche le terrain ; `level` : hauteur finale de son dessous.
   drop(spot) {
     this.spot = spot;
     this.state = "falling";
@@ -76,19 +66,16 @@ export default class FallingParking {
     this.group.position.set(spot.x, spot.contact + this.dropHeight, spot.z);
     this.group.rotation.set(0, spot.yaw, 0);
     this.tilt.set(THREE.MathUtils.randFloatSpread(0.35), THREE.MathUtils.randFloatSpread(0.35));
-    // Plus la dalle doit s'enfoncer, plus l'écrasement dure.
     this.pressDuration = THREE.MathUtils.clamp(0.25 + (spot.contact - spot.level) * 0.6, 0.25, 0.9);
     this.group.visible = true;
   }
 
-  // Fait repartir la dalle vers le ciel (elle s'arrête d'abord si elle tombait).
   lift() {
     if (!this.present) return;
     this.state = "rising";
     this.velocity = Math.max(this.velocity, 0);
   }
 
-  // Renvoie "impact" à l'image où la dalle touche le terrain, "gone" quand elle a disparu.
   update(delta) {
     this.updateSquash(delta);
     const spot = this.spot;
@@ -98,21 +85,18 @@ export default class FallingParking {
     if (this.state === "falling") {
       this.velocity -= this.gravity * delta;
       y += this.velocity * delta;
-      // Légèrement de travers dans les airs, à plat au moment de toucher.
       const k = THREE.MathUtils.clamp((y - spot.contact) / this.dropHeight, 0, 1);
       this.body.rotation.set(this.tilt.x * k, 0, this.tilt.y * k);
       if (y <= spot.contact) {
         y = spot.contact;
         this.state = "pressing";
         this.timer = 0;
-        // Écrasement de la dalle selon la vitesse d'impact.
         this.squashAmount = THREE.MathUtils.clamp((-this.velocity / this.gravity) * 0.2, 0.05, 0.2);
         this.squashTime = 0;
         this.velocity = 0;
         event = "impact";
       }
     } else if (this.state === "pressing") {
-      // Après le choc, la dalle s'enfonce de plus en plus lentement dans le terrain.
       this.timer += delta;
       const t = Math.min(this.timer / this.pressDuration, 1);
       y = THREE.MathUtils.lerp(spot.contact, spot.level, 1 - (1 - t) ** 3);
@@ -132,7 +116,6 @@ export default class FallingParking {
     return event;
   }
 
-  // Écrasement élastique de la dalle juste après l'impact (le dessous reste en place).
   updateSquash(delta) {
     this.squashTime += delta;
     const t = this.squashTime;

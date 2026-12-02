@@ -11,7 +11,6 @@ export default class Button3D extends EventTarget {
     this.pressed = false;
     this.pointerEvent = null;
     this.releaseAt = 0;
-    // `baseY` : hauteur de la face inférieure du bouton au repos.
     this.restY = baseY + height / 2;
     this.pressDepth = height * 0.6;
     this.lastUpdate = performance.now();
@@ -52,7 +51,7 @@ export default class Button3D extends EventTarget {
     if (!clicked) return;
 
     if (this.mode === "toggle") this.active = !this.active;
-    else this.releaseAt = performance.now() + 120; // garde une pression visible
+    else this.releaseAt = performance.now() + 120;
     this.dispatchEvent(new CustomEvent("button-click", {
       detail: { button: this, mode: this.mode, active: this.active },
     }));

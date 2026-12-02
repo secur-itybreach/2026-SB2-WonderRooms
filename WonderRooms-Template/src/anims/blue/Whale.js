@@ -1,20 +1,15 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-// Baleine qui fait des sauts en arc dans la section d'eau de la montagne : elle part sous
-// la surface, remonte en suivant un arc (le dos et une partie du corps sortent de l'eau),
-// puis replonge, en soufflant un jet d'eau au sommet de l'arc. Elle ne nage que quand
-// l'eau recouvre entièrement la section.
-// `group` est à ajouter dans `mountain.group` (mêmes coordonnées locales).
 export default class Whale {
   constructor({
     file,
     mountain,
     sectionId,
-    length = 0.6, // longueur de la baleine, en unités de la scène
-    arcDuration = 4, // durée d'un saut, en secondes
-    pause = [1.5, 3.5], // attente sous l'eau entre deux sauts (min, max), en secondes
-    peak = 0, // hauteur du centre au sommet de l'arc, en longueurs (0 = moitié hors de l'eau)
+    length = 0.6,
+    arcDuration = 4,
+    pause = [1.5, 3.5],
+    peak = 0,
   }) {
     this.mountain = mountain;
     this.sectionId = sectionId;
@@ -22,22 +17,20 @@ export default class Whale {
     this.arcDuration = arcDuration;
     this.pause = pause;
 
-    // Forme de l'arc, en multiples de la longueur : distance parcourue, profondeur de départ
-    // et d'arrivée sous la surface, hauteur du centre au-dessus de la surface au sommet.
     this.arcLength = length * 2.6;
     this.depth = length * 0.6;
     this.peak = length * peak;
 
     this.group = new THREE.Group();
-    this.body = new THREE.Group(); // orienté le long de l'arc (sa face +Z = la tête)
+    this.body = new THREE.Group();
     this.body.visible = false;
     this.group.add(this.body);
 
     this.state = "waiting";
     this.timer = 0.5;
-    this.progress = 0; // avancement sur l'arc, de 0 à 1
+    this.progress = 0;
     this.path = null;
-    this.paths = null; // trajets possibles, calculés au premier saut
+    this.paths = null;
     this.createSplashes();
     this.createSpray();
 
@@ -47,7 +40,7 @@ export default class Whale {
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
       const center = box.getCenter(new THREE.Vector3());
-      const scale = length / size.z; // dans le fichier, la baleine est allongée sur Z
+      const scale = length / size.z;
       model.scale.setScalar(scale);
       model.position.copy(center).multiplyScalar(-scale);
       model.traverse((child) => {
@@ -55,7 +48,6 @@ export default class Whale {
         child.castShadow = true;
         child.receiveShadow = true;
       });
-      // Dans le fichier la tête pointe vers -Z ; lookAt vise avec +Z : demi-tour.
       const pivot = new THREE.Group();
       pivot.rotation.y = Math.PI;
       pivot.add(model);
@@ -65,7 +57,6 @@ export default class Whale {
   }
 
   createSplashes() {
-    // Anneaux d'écume qui s'élargissent là où la baleine traverse la surface.
     this.splashGeometry = new THREE.RingGeometry(0.75, 1, 48).rotateX(-Math.PI / 2);
     this.splashes = Array.from({ length: 4 }, () => {
       const mesh = new THREE.Mesh(
@@ -80,7 +71,6 @@ export default class Whale {
   }
 
   createSpray() {
-    // Gouttes du souffle : petites sphères instanciées, simulées sur le CPU.
     this.sprayMax = 420;
     this.spray = new THREE.InstancedMesh(
       new THREE.IcosahedronGeometry(1, 1),
@@ -93,18 +83,15 @@ export default class Whale {
       this.sprayMax,
     );
     this.spray.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.spray.frustumCulled = false; // les gouttes bougent : pas de boîte englobante fixe
+    this.spray.frustumCulled = false;
     this.spray.count = 0;
     this.group.add(this.spray);
     this.drops = [];
     this.dropsToEmit = 0;
     this.dropMatrix = new THREE.Matrix4();
-    // Évent sur le dessus de la tête, dans le repère du corps (+Z = tête, +Y = dos).
     this.blowhole = new THREE.Vector3(0, this.length * 0.14, this.length * 0.32);
   }
 
-  // `water` : état de l'eau de la section, { active, progress } (progress = 1 quand l'eau
-  // recouvre tout), ou `null` tant qu'elle n'est pas prête.
   update(delta, water) {
     this.updateSplashes(delta);
     this.updateSpray(delta);
@@ -117,7 +104,6 @@ export default class Whale {
       return;
     }
 
-    // Si l'eau est coupée pendant un saut, la baleine replonge plus vite.
     this.progress += (delta / this.arcDuration) * (water.active ? 1 : 2.5);
     if (this.progress >= 1) {
       this.body.visible = false;
@@ -136,18 +122,16 @@ export default class Whale {
       }
     }
     this.place(this.progress);
-    // Souffle autour du sommet de l'arc, quand le dos est hors de l'eau.
     if (water.active && this.progress > 0.42 && this.progress < 0.62) this.emitSpray(delta);
   }
 
   emitSpray(delta) {
     const size = this.length;
-    this.dropsToEmit += delta * 380; // gouttes par seconde
+    this.dropsToEmit += delta * 380;
     this.body.updateMatrix();
     const origin = this.blowhole.clone().applyMatrix4(this.body.matrix);
     while (this.dropsToEmit >= 1 && this.drops.length < this.sprayMax) {
       this.dropsToEmit -= 1;
-      // Cône étroit vers le haut (~13°), plus serré au centre : une colonne qui s'évase.
       const around = Math.random() * Math.PI * 2;
       const tilt = Math.random() ** 1.5 * 0.22;
       const speed = THREE.MathUtils.randFloat(3.0, 4.3) * size;
@@ -170,7 +154,7 @@ export default class Whale {
 
   updateSpray(delta) {
     const gravity = 5 * this.length;
-    const drag = Math.exp(-1.3 * delta); // freinage de l'air
+    const drag = Math.exp(-1.3 * delta);
     let alive = 0;
     for (const drop of this.drops) {
       drop.age += delta;
@@ -178,11 +162,9 @@ export default class Whale {
       drop.velocity.multiplyScalar(drag);
       drop.position.addScaledVector(drop.velocity, delta);
       const t = drop.age / drop.life;
-      // Une goutte disparaît à la fin de sa vie ou quand elle retombe dans l'eau.
       const surface = this.mountain.heightAt(drop.position.x, drop.position.z);
       if (t >= 1 || (drop.velocity.y < 0 && drop.position.y < surface)) continue;
 
-      // Fines gouttes au départ qui s'étalent en brume en montant, puis s'évaporent.
       const fade = t < 0.1 ? t / 0.1 : 1 - ((t - 0.1) / 0.9) ** 2;
       const scale = drop.size * (0.6 + 1.4 * t) * fade;
       this.dropMatrix.makeScale(scale, scale, scale).setPosition(drop.position);
@@ -201,12 +183,10 @@ export default class Whale {
       return;
     }
     const { center, direction } = this.paths[Math.floor(Math.random() * this.paths.length)];
-    const sign = Math.random() < 0.5 ? 1 : -1; // dans un sens ou dans l'autre
-    // Éclaboussures quand la tête perce la surface (montée) et quand la queue disparaît
-    // (descente) : moments où le centre est à ~0,2 longueur sous la surface.
+    const sign = Math.random() < 0.5 ? 1 : -1;
     const ratio = (this.depth - this.length * 0.2) / (this.depth + this.peak);
     const enter = Math.asin(THREE.MathUtils.clamp(ratio, -1, 1)) / Math.PI;
-    const tip = this.length * 0.4; // décalage du centre vers la tête / la queue
+    const tip = this.length * 0.4;
     this.path = {
       center,
       direction: direction.clone().multiplyScalar(sign),
@@ -221,7 +201,6 @@ export default class Whale {
     this.place(0);
   }
 
-  // Position sur l'arc : suit la surface du terrain, plus un arc sous/au-dessus de l'eau.
   pointAt(t) {
     const { center, direction } = this.path;
     const along = (t - 0.5) * this.arcLength;
@@ -236,19 +215,15 @@ export default class Whale {
     const ahead = this.pointAt(Math.min(t + 0.01, 1));
     const behind = this.pointAt(Math.max(t - 0.01, 0));
     this.body.position.copy(position);
-    // Le nez suit la tangente de l'arc (monte, puis redescend).
     const target = position.clone().add(ahead.sub(behind));
     this.body.lookAt(this.group.localToWorld(target));
-    this.body.rotateZ(Math.sin(t * Math.PI * 2) * 0.1); // léger roulis
+    this.body.rotateZ(Math.sin(t * Math.PI * 2) * 0.1);
   }
 
-  // Cherche dans la section les endroits les plus plats où l'arc tient entièrement,
-  // avec la direction (parmi 8) où le terrain varie le moins le long du trajet.
   findPaths() {
     const bounds = this.mountain.getSectionBounds(this.sectionId);
     if (!bounds) return [];
     const half = this.arcLength / 2;
-    // Marge minimale (demi-longueur) ; la place pour l'arc est vérifiée par direction.
     const margin = this.length * 0.5;
     const step = this.length * 0.25;
     const candidates = [];
@@ -259,7 +234,6 @@ export default class Whale {
         for (let k = 0; k < 8; k++) {
           const angle = (k / 8) * Math.PI;
           const direction = new THREE.Vector2(Math.cos(angle), Math.sin(angle));
-          // Le trajet doit rester dans la section sur toute sa longueur.
           const endX = Math.abs(direction.x) * half + this.length * 0.5;
           const endZ = Math.abs(direction.y) * half + this.length * 0.5;
           if (x - endX < bounds.xMin || x + endX > bounds.xMax) continue;
@@ -280,7 +254,6 @@ export default class Whale {
       }
     }
 
-    // Les plus plats d'abord ; au moins 8 endroits pour que la baleine change de place.
     candidates.sort((a, b) => a.variation - b.variation);
     const flat = candidates.filter((c) => c.variation < this.length * 0.2);
     return candidates.slice(0, THREE.MathUtils.clamp(flat.length, 8, 20));
@@ -291,7 +264,6 @@ export default class Whale {
       this.splashes.find((m) => !m.visible) ??
       this.splashes.reduce((a, b) => (a.userData.age > b.userData.age ? a : b));
     const { x, z } = point;
-    // Anneau posé sur la surface et incliné selon la pente du terrain.
     const e = 0.05;
     const normal = new THREE.Vector3(
       this.mountain.heightAt(x - e, z) - this.mountain.heightAt(x + e, z),
@@ -321,7 +293,7 @@ export default class Whale {
 
   dispose() {
     this.disposed = true;
-    this.spray.dispose(); // libère les matrices d'instances
+    this.spray.dispose();
     const resources = new Set();
     this.group.traverse((child) => {
       if (!child.isMesh) return;

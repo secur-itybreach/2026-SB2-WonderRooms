@@ -1,25 +1,20 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-// La montagne est chargée une fois puis découpée en sections : chaque section reçoit
-// seulement les triangles qui touchent sa zone (les sommets restent partagés), donc chaque
-// triangle n'est dessiné qu'une fois au lieu de six. Les plans de clipping rognent ensuite
-// la rangée de triangles à cheval sur une frontière pour garder des bords bien droits.
-// Chaque section a ses propres matériaux et peut donc changer d'aspect indépendamment
-// (c'est ce que font les animations des boutons, dans src/anims/).
-// Nécessite `renderer.localClippingEnabled = true`.
 export default class MountainModel {
-  // `rotation` : rotation du modèle autour de l'axe vertical, en radians (négatif = sens
-  // horaire vu du dessus). Appliquée avant le découpage : les sections restent fixes.
-  constructor({ file, width = 5.6, x = 0, z = 0, rotation = 0, sections = [] }) {
+  constructor({
+    file = "moutain-test.glb",
+    width = 8.6,
+    x = 0,
+    z = 0,
+    rotation = -Math.PI / 2,
+    sections = [],
+  } = {}) {
     this.group = new THREE.Group();
     this.group.position.set(x, 0, z);
     this.disposed = false;
-    // Promesse résolue quand le modèle est chargé et découpé (sections et matériaux prêts).
     this.ready = new Promise((resolve) => (this.resolveReady = resolve));
 
-    // `sections` : [{ id, xMin, xMax, zMin, zMax }] en coordonnées locales du groupe.
-    // Une limite absente (ou ±Infinity) laisse ce côté ouvert.
     this.sections = new Map(
       sections.map((bounds) => [bounds.id, { bounds, model: null, materials: [], color: null }]),
     );
@@ -29,9 +24,6 @@ export default class MountainModel {
       const model = gltf.scene;
       model.rotation.y = rotation;
 
-      // Le modèle est en mètres (6 × 6 km) : on le ramène à `width` unités de large,
-      // centré sur la dalle et posé à y = 0, en gardant les proportions réelles.
-      // La boîte englobante tient compte de la rotation.
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
       const center = box.getCenter(new THREE.Vector3());
@@ -39,7 +31,6 @@ export default class MountainModel {
       model.scale.setScalar(scale);
       model.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
 
-      // Le modèle n'a pas de parent : matrixWorld = passage des meshes au repère du groupe.
       model.updateMatrixWorld(true);
       this.group.updateMatrixWorld(true);
 
@@ -47,7 +38,6 @@ export default class MountainModel {
       model.traverse((child) => {
         if (child.isMesh) meshes.push(child);
       });
-      // Carte des hauteurs du terrain, pour poser des objets dessus (`heightAt`).
       this.heightGrid = buildHeightGrid(meshes, 192);
 
       if (this.sections.size === 0) {
@@ -57,7 +47,6 @@ export default class MountainModel {
       }
 
       const sectionList = [...this.sections.values()];
-      // Pour chaque mesh : une géométrie par section (même ordre que `sectionList`).
       const pieces = meshes.map((mesh) =>
         splitGeometry(mesh.geometry, mesh.matrixWorld, sectionList.map((section) => section.bounds)),
       );
@@ -73,7 +62,7 @@ export default class MountainModel {
     const planes = this.createClippingPlanes(section.bounds);
 
     for (const { mesh, geometry } of pieces) {
-      if (!geometry) continue; // aucun triangle de ce mesh dans la section
+      if (!geometry) continue;
       const materials = [mesh.material].flat().map((material) => {
         const copy = material.clone();
         copy.clippingPlanes = planes;
@@ -95,26 +84,22 @@ export default class MountainModel {
   }
 
   createClippingPlanes({ xMin, xMax, zMin, zMax }) {
-    // Les plans de clipping sont en coordonnées monde : on décale par la position du groupe.
-    // Three.js garde les points où normal · p + constante ≥ 0.
     const origin = this.group.getWorldPosition(new THREE.Vector3());
     const planes = [];
     const add = (nx, nz, constant) => {
       if (Number.isFinite(constant)) planes.push(new THREE.Plane(new THREE.Vector3(nx, 0, nz), constant));
     };
-    add(1, 0, -((xMin ?? -Infinity) + origin.x)); // x ≥ xMin
-    add(-1, 0, (xMax ?? Infinity) + origin.x); // x ≤ xMax
-    add(0, 1, -((zMin ?? -Infinity) + origin.z)); // z ≥ zMin
-    add(0, -1, (zMax ?? Infinity) + origin.z); // z ≤ zMax
+    add(1, 0, -((xMin ?? -Infinity) + origin.x));
+    add(-1, 0, (xMax ?? Infinity) + origin.x);
+    add(0, 1, -((zMin ?? -Infinity) + origin.z));
+    add(0, -1, (zMax ?? Infinity) + origin.z);
     return planes;
   }
 
-  // Hauteur du terrain en (x, z), coordonnées locales du groupe ; `null` avant le chargement.
   heightAt(x, z) {
     const grid = this.heightGrid;
     if (!grid) return null;
     const { n, heights } = grid;
-    // Interpolation bilinéaire entre les centres des cellules.
     const fx = THREE.MathUtils.clamp((x - grid.xMin) / grid.cellX - 0.5, 0, n - 1);
     const fz = THREE.MathUtils.clamp((z - grid.zMin) / grid.cellZ - 0.5, 0, n - 1);
     const x0 = Math.floor(fx);
@@ -128,7 +113,6 @@ export default class MountainModel {
     return THREE.MathUtils.lerp(top, bottom, tz);
   }
 
-  // Limites d'une section ramenées aux bords du terrain ; `null` avant le chargement.
   getSectionBounds(id) {
     const section = this.sections.get(id);
     const terrain = this.heightGrid?.bounds;
@@ -142,26 +126,69 @@ export default class MountainModel {
     };
   }
 
-  // Limites du terrain entier (coordonnées locales du groupe) ; `null` avant le chargement.
   getTerrainBounds() {
     return this.heightGrid?.bounds ?? null;
   }
 
-  // Matériaux d'une section (un par mesh), pour en changer l'aspect ; vides avant `ready`.
+  getSectionEdges(id) {
+    const bounds = this.getSectionBounds(id);
+    if (!bounds || bounds.xMin >= bounds.xMax || bounds.zMin >= bounds.zMax) return [];
+
+    const neighbours = [...this.sections.keys()]
+      .filter((key) => key !== id)
+      .map((key) => ({ id: key, bounds: this.getSectionBounds(key) }));
+    const edges = [];
+    for (const [axis, along] of [["x", "z"], ["z", "x"]]) {
+      for (const [side, opposite, direction] of [["Min", "Max", -1], ["Max", "Min", 1]]) {
+        const fixed = bounds[axis + side];
+        const start = bounds[along + "Min"];
+        const end = bounds[along + "Max"];
+        const normal = { [axis]: direction, [along]: 0 };
+        const add = (from, to, neighbourId = null) => edges.push({
+          neighbourId,
+          from: { [axis]: fixed, [along]: from },
+          to: { [axis]: fixed, [along]: to },
+          normal,
+        });
+
+        const overlaps = neighbours
+          .filter(({ bounds: other }) => other[axis + opposite] === fixed &&
+            other[axis + "Min"] < other[axis + "Max"])
+          .map(({ id, bounds: other }) => ({
+            id,
+            start: Math.max(start, other[along + "Min"]),
+            end: Math.min(end, other[along + "Max"]),
+          }))
+          .filter((overlap) => overlap.start < overlap.end)
+          .sort((a, b) => a.start - b.start);
+        let cursor = start;
+        for (const overlap of overlaps) {
+          if (overlap.start > cursor) add(cursor, overlap.start);
+          if (overlap.end > cursor) add(Math.max(cursor, overlap.start), overlap.end, overlap.id);
+          cursor = Math.max(cursor, overlap.end);
+        }
+        if (cursor < end) add(cursor, end);
+      }
+    }
+    return edges;
+  }
+
+  getSectionGroup(id) {
+    return this.sections.get(id)?.model ?? null;
+  }
+
   getSectionMaterials(id) {
     return this.sections.get(id)?.materials ?? [];
   }
 
-  // Meshes d'une section (pour leur donner un matériau d'ombre, par ex.) ; vide avant `ready`.
   getSectionMeshes(id) {
     const meshes = [];
-    this.sections.get(id)?.model?.traverse((child) => {
+    this.getSectionGroup(id)?.traverse((child) => {
       if (child.isMesh) meshes.push(child);
     });
     return meshes;
   }
 
-  // Couleur d'une section ; `null` rend la couleur d'origine du modèle (gris).
   setSectionColor(id, color) {
     const section = this.sections.get(id);
     if (!section) return;
@@ -178,7 +205,6 @@ export default class MountainModel {
 
   dispose() {
     this.disposed = true;
-    // Un Set évite de libérer deux fois une ressource partagée entre sections.
     const resources = new Set();
     this.group.traverse((child) => {
       if (!child.isMesh) return;
@@ -190,13 +216,7 @@ export default class MountainModel {
   }
 }
 
-// Répartit les triangles d'une géométrie entre les sections. Un triangle va dans chaque
-// section que sa boîte englobante (en x/z, repère du groupe) touche : ceux à cheval sur une
-// frontière vont des deux côtés, et le clipping les rogne. Les attributs (positions,
-// normales, UV) sont partagés ; seul l'index change. Renvoie une géométrie par section,
-// ou `null` si la section ne contient aucun triangle de ce mesh.
-function splitGeometry(geometry, matrix, boundsList) {
-  // Géométrie multi-matériaux : on garde l'entière (le clipping suffit à la découper).
+export function splitGeometry(geometry, matrix, boundsList) {
   if (geometry.groups.length > 0) return boundsList.map(() => geometry);
   if (boundsList.length > 32) throw new Error("splitGeometry : 32 sections maximum");
 
@@ -205,7 +225,6 @@ function splitGeometry(geometry, matrix, boundsList) {
   const index = geometry.index ? geometry.index.array : null;
   const triangleCount = (index ? index.length : vertexCount) / 3;
 
-  // Coordonnées x/z de chaque sommet dans le repère du groupe.
   const e = matrix.elements;
   const xs = new Float32Array(vertexCount);
   const zs = new Float32Array(vertexCount);
@@ -224,7 +243,6 @@ function splitGeometry(geometry, matrix, boundsList) {
     zMax: zMax ?? Infinity,
   }));
 
-  // 1er passage : sections touchées par chaque triangle (un bit par section).
   const membership = new Uint32Array(triangleCount);
   const counts = new Array(bounds.length).fill(0);
   for (let t = 0; t < triangleCount; t++) {
@@ -246,7 +264,6 @@ function splitGeometry(geometry, matrix, boundsList) {
     membership[t] = mask;
   }
 
-  // 2e passage : index de chaque section.
   const IndexArray = vertexCount > 65535 ? Uint32Array : Uint16Array;
   const indices = counts.map((count) => new IndexArray(count * 3));
   const offsets = new Array(bounds.length).fill(0);
@@ -269,7 +286,7 @@ function splitGeometry(geometry, matrix, boundsList) {
     if (array.length === 0) return null;
     const piece = new THREE.BufferGeometry();
     for (const [name, attribute] of Object.entries(geometry.attributes)) {
-      piece.setAttribute(name, attribute); // même attribut : envoyé une seule fois au GPU
+      piece.setAttribute(name, attribute);
     }
     piece.setIndex(new THREE.BufferAttribute(array, 1));
     piece.boundingSphere = geometry.boundingSphere.clone();
@@ -277,8 +294,6 @@ function splitGeometry(geometry, matrix, boundsList) {
   });
 }
 
-// Grille n × n des hauteurs max du terrain (repère du groupe), pour `heightAt`.
-// Le max par cellule ignore les bords verticaux du modèle et suit le dessus du relief.
 function buildHeightGrid(meshes, n) {
   const box = new THREE.Box3();
   for (const mesh of meshes) {

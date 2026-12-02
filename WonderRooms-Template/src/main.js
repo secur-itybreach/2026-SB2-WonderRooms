@@ -1,8 +1,8 @@
 import App from "./App.js";
 import "./style.css";
 
-const app = new App();
+const app = App.create();
 
 if (import.meta.hot) {
-  import.meta.hot.dispose(() => app.dispose());
+  import.meta.hot.dispose(() => app.then((instance) => instance.dispose()));
 }

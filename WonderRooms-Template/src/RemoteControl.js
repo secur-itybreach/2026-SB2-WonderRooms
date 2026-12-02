@@ -1,19 +1,15 @@
 import FirebaseConfig from "../config/firebaseConfig.js";
 
-/**
- * Relie la scène locale aux autres scènes via Firebase Realtime Database.
- */
 export default class RemoteControl {
   constructor({ id, name = "ecal-mid2", onUpdate }) {
     this.id = id;
     this.name = name;
-    this.path = FirebaseConfig.DEFAULT_PATH; // "connections"
+    this.path = FirebaseConfig.DEFAULT_PATH;
 
     if (this.id) {
       FirebaseConfig.sourceUID = this.id;
     }
 
-    // Écoute toutes les connexions en temps réel.
     this.unsubscribe = FirebaseConfig.listenToData(this.path, (data) => {
       onUpdate?.(data ?? {});
     });
