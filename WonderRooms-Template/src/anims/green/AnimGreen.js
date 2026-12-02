@@ -3,6 +3,8 @@ import DustBurst from "./DustBurst.js";
 import FallingParking from "./FallingParking.js";
 import GroundEffect from "./GroundEffect.js";
 import Vegetation from "./Vegetation.js";
+import Pollen from "./Pollen.js";
+import { Timeline } from "../shared/Motion.js";
 
 const GROW_DURATION = 6;
 const DROP_DELAY = 1.2;
@@ -20,6 +22,7 @@ export default class AnimGreen {
     this.active = false;
     this.disposed = false;
     this.growth = 0;
+    this.timeline = new Timeline({ durationIn: GROW_DURATION, durationOut: WITHER_DURATION, response: 3 });
     this.waitTime = 0;
     this.inactiveTime = 0;
     this.recoverTime = null;
@@ -34,7 +37,8 @@ export default class AnimGreen {
       this.ground = new GroundEffect({ mountain, sectionId });
       this.vegetation = new Vegetation({ mountain, ground: this.ground, bounds });
       this.dust = new DustBurst({ heightAt: (x, z) => this.ground.heightAt(x, z) });
-      mountain.group.add(this.vegetation.group, this.dust.group);
+      this.pollen = new Pollen({ heightAt: (x, z) => this.ground.heightAt(x, z), bounds });
+      mountain.group.add(this.vegetation.group, this.dust.group, this.pollen.mesh);
     });
   }
 
@@ -48,11 +52,13 @@ export default class AnimGreen {
 
     if (this.active) {
       this.inactiveTime = 0;
-      this.growth = Math.min(1, this.growth + delta / GROW_DURATION);
+      this.timeline.update(true, delta);
     } else {
       this.inactiveTime += delta;
-      if (this.inactiveTime > WITHER_DELAY) this.growth = Math.max(0, this.growth - delta / WITHER_DURATION);
+      if (this.inactiveTime > WITHER_DELAY) this.timeline.update(false, delta);
+      else this.timeline.hold(delta);
     }
+    this.growth = this.timeline.value;
 
     const parking = this.parking;
     if (this.active && parking.state === "idle" && parking.loaded && this.growth >= 1) {
@@ -84,6 +90,7 @@ export default class AnimGreen {
       this.active && parking.state === "idle",
     );
     this.dust.update(delta);
+    this.pollen.update(delta, this.growth);
   }
 
   updateCrush(delta) {
@@ -148,6 +155,7 @@ export default class AnimGreen {
     this.parking.dispose();
     this.vegetation?.dispose();
     this.dust?.dispose();
+    this.pollen?.dispose();
     this.ground?.dispose();
   }
 }

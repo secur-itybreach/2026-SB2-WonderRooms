@@ -78,7 +78,26 @@ export default class Ufo {
       this.lights.push(light);
     }
 
-    for (const mesh of [hull, dome, emitter, ...this.lights]) mesh.castShadow = true;
+    this.glowMaterial = new THREE.MeshStandardMaterial({
+      color: 0x111111,
+      emissive: beamColor,
+      emissiveIntensity: 0,
+      roughness: 0.4,
+    });
+    const glowRing = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.012, 8, 40), this.glowMaterial);
+    glowRing.rotation.x = Math.PI / 2;
+    glowRing.position.y = -0.062;
+
+    const antenna = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.004, 0.006, 0.09, 6),
+      new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.8, roughness: 0.3 }),
+    );
+    antenna.position.y = 0.19;
+    this.tipMaterial = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: lightColor, emissiveIntensity: 1 });
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.014, 10, 8), this.tipMaterial);
+    tip.position.y = 0.24;
+
+    for (const mesh of [hull, dome, emitter, antenna, tip, ...this.lights]) mesh.castShadow = true;
 
     const beamGeometry = new THREE.ConeGeometry(0.35, 1, 32, 1, true);
     beamGeometry.translate(0, -0.5, 0);
@@ -97,8 +116,9 @@ export default class Ufo {
     this.beam.position.y = -0.08;
     this.beam.renderOrder = 1;
 
-    this.group.add(hull, dome, emitter, ...this.lights, this.beam);
+    this.group.add(hull, dome, emitter, glowRing, antenna, tip, ...this.lights, this.beam);
     this.setBeam(0);
+    this.setGlow(0);
     this.setBeamLength(1);
     this.setLights(0);
   }
@@ -107,6 +127,10 @@ export default class Ufo {
     const amount = THREE.MathUtils.clamp(t, 0, 1);
     this.beamMaterial.opacity = 0.55 * amount;
     this.beam.visible = amount > 0.001;
+  }
+
+  setGlow(t) {
+    this.glowMaterial.emissiveIntensity = 2.4 * THREE.MathUtils.clamp(t, 0, 1);
   }
 
   setBeamLength(length) {
@@ -119,6 +143,7 @@ export default class Ufo {
       const wave = 0.5 + 0.5 * Math.cos(phase - (index / count) * Math.PI * 2);
       light.material.emissiveIntensity = 0.2 + 2.8 * wave ** 4;
     });
+    this.tipMaterial.emissiveIntensity = 0.3 + 2.7 * Math.max(0, Math.sin(phase * 0.35)) ** 16;
   }
 
   dispose() {

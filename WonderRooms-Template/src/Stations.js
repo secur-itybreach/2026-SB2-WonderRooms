@@ -70,10 +70,10 @@ export default class Stations {
     }
   }
 
-  update(delta, elapsed) {
+  update(delta) {
     for (const station of this.items) {
       station.button.update();
-      station.anim.update(delta, elapsed);
+      station.anim.update(delta);
     }
   }
 

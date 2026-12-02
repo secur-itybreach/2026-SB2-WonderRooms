@@ -5,8 +5,10 @@ import Spatula from "./Spatula.js";
 import Sprinkles from "./Sprinkles.js";
 import { createCakeSideMaterial } from "./CakeSideMaterial.js";
 import TerrainWall from "../shared/TerrainWall.js";
+import { Timeline, bounces, bump, easeInCubic, easeInOutCubic, easeInOutSine, easeInQuad, easeOutBack, easeOutCubic, segment } from "../shared/Motion.js";
 
-const DURATION = 9;
+const DURATION_IN = 9;
+const DURATION_OUT = 6;
 const SPRINKLES_END = 0.22;
 const CHERRY_START = 0.17;
 const CHERRY_END = 0.36;
@@ -18,8 +20,14 @@ const LIFT_START = 0.73;
 const LIFT_END = 0.85;
 const CARRY_START = 0.82;
 const SPRINKLE_COUNT = 120;
+const SPRINKLE_FALL = 0.45;
+const LIFT_HEIGHT = 0.45;
+const CARRY_LEAN = 0.09;
+const LIFT_LEAN = 0.07;
+const HOVER = 0.018;
+const HOVER_SPEED = 1.9;
 
-const { clamp, lerp, smoothstep } = THREE.MathUtils;
+const { clamp, lerp } = THREE.MathUtils;
 
 function boxCorners({ min, max }) {
   return [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) =>
@@ -30,7 +38,14 @@ export default class AnimPink {
   constructor({ mountain, sectionId, camera }) {
     this.active = false;
     this.disposed = false;
+    this.timeline = new Timeline({ durationIn: DURATION_IN, durationOut: DURATION_OUT });
     this.progress = 0;
+    this.time = 0;
+    this.tilt = new THREE.Quaternion();
+    this.spatulaYaw = new THREE.Quaternion();
+    this.pivot = new THREE.Vector3();
+    this.offset = new THREE.Vector3();
+    this.relative = new THREE.Vector3();
     this.walls = [];
     this.worldDelta = new THREE.Matrix4();
     this.normalMatrix = new THREE.Matrix3();
@@ -55,6 +70,7 @@ export default class AnimPink {
       this.center = new THREE.Vector3((xMin + xMax) / 2, 0, (zMin + zMax) / 2);
       section.updateWorldMatrix(true, false);
       this.originalPosition = section.position.clone();
+      this.originalQuaternion = section.quaternion.clone();
       this.inverseWorld = section.matrixWorld.clone().invert();
       this.clipSets = mountain.getSectionMaterials(sectionId)
         .filter((material) => material.clippingPlanes?.length)
@@ -78,6 +94,7 @@ export default class AnimPink {
       }
       this.knifeTop += this.size * 0.25;
       this.knife = new Knife();
+      this.knife.group.rotation.order = "YXZ";
       this.knifeScale = new THREE.Vector3(this.size * 0.22, this.size * 0.52, this.size * 0.22);
       this.knife.group.visible = false;
 
@@ -103,6 +120,8 @@ export default class AnimPink {
       this.spatula.group.position.copy(this.center);
       this.spatula.group.position.y = -0.045;
       this.spatula.group.rotation.y = Math.atan2(-this.outward.x, -this.outward.z);
+      this.spatulaYaw.copy(this.spatula.group.quaternion);
+      this.tiltAxis = new THREE.Vector3(this.outward.z, 0, -this.outward.x).normalize();
       this.spatula.group.visible = false;
       mountain.group.add(this.knife.group, this.spatula.group);
 
@@ -115,8 +134,10 @@ export default class AnimPink {
         return {
           position: this.toSectionLocal(x, this.heightAt(x, z) + 0.018 * scale, z),
           yaw: Math.random() * Math.PI * 2,
-          delay: Math.random() * 0.55,
+          delay: Math.random() * (1 - SPRINKLE_FALL),
           scale: scale * lerp(0.8, 1.2, Math.random()),
+          spin: (Math.random() < 0.5 ? -1 : 1) * lerp(1.5, 3, Math.random()),
+          hop: lerp(0.02, 0.05, Math.random()),
         };
       });
       this.cherry = new Cherry();
@@ -132,6 +153,7 @@ export default class AnimPink {
       const blade = new THREE.Box3().setFromObject(this.spatula.blade).applyMatrix4(parentInverse);
       this.sliceCorners = [box, blade].flatMap(boxCorners);
       this.spatulaCorners = boxCorners(new THREE.Box3().setFromObject(this.spatula.group).applyMatrix4(parentInverse));
+      this.pivotY = (box.min.y + box.max.y) / 2;
       section.add(this.sprinkles.mesh);
     });
   }
@@ -141,14 +163,20 @@ export default class AnimPink {
   }
 
   setActive(active) {
-    if (this.active === active) return;
     this.active = active;
   }
 
-  update(delta, elapsed = delta) {
-    if (!this.section || this.progress === Number(this.active)) return;
+  update(delta) {
+    if (!this.section) return;
+    const moving = this.timeline.update(this.active, delta);
+    if (!moving && this.timeline.value === 0) return;
+    this.time += delta;
+    if (!moving) {
+      this.moveSlice();
+      return;
+    }
 
-    this.progress = clamp(this.progress + (this.active ? 1 : -1) * elapsed / DURATION, 0, 1);
+    this.progress = this.timeline.value;
     this.decorate();
     this.moveKnife();
     if (this.progress > LIFT_START && !this.wallMaterial) this.addWalls();
@@ -157,31 +185,38 @@ export default class AnimPink {
   }
 
   decorate() {
-    const rain = clamp(this.progress / SPRINKLES_END, 0, 1);
+    const rain = segment(this.progress, 0, SPRINKLES_END);
     this.sprinkles.mesh.visible = rain > 0;
     if (rain > 0) {
-      this.sprinklePositions.forEach(({ position, delay, yaw, scale }, index) => {
-        const fall = smoothstep(rain, delay, 1);
+      const height = this.size * 0.72;
+      this.sprinklePositions.forEach(({ position, delay, yaw, scale, spin, hop }, index) => {
+        const local = segment(rain, delay, delay + SPRINKLE_FALL);
+        const fall = segment(local, 0, 0.72);
+        const settle = segment(local, 0.72, 1);
+        const drop = 1 - easeInQuad(fall);
+        const rebound = this.size * hop * bump(settle) * (1 - settle * 0.4);
         this.sprinkles.setInstance(index, {
           x: position.x,
-          y: position.y + this.size * 0.72 * (1 - fall),
+          y: position.y + height * drop + rebound,
           z: position.z,
-          yaw,
-          pitch: Math.PI / 2 + Math.PI * (1 - fall),
-          scale: scale * smoothstep(fall, 0, 0.1),
+          yaw: yaw + spin * drop,
+          pitch: Math.PI / 2 + Math.PI * 2 * spin * drop * 0.5 + 0.5 * bump(settle) * (1 - settle),
+          scale: scale * easeOutCubic(segment(local, 0, 0.12)),
         });
       });
       this.sprinkles.commit();
     }
 
-    const drop = clamp((this.progress - CHERRY_START) / (CHERRY_END - CHERRY_START), 0, 1);
-    const fall = smoothstep(drop, 0, 0.65);
-    const bounce = smoothstep(drop, 0.65, 1);
+    const drop = segment(this.progress, CHERRY_START, CHERRY_END);
+    const { height, jiggle } = bounces(drop, 2, 0.34);
     const cherry = this.cherry.group;
     cherry.visible = drop > 0;
-    cherry.scale.setScalar(this.size * 0.58 * smoothstep(drop, 0, 0.18));
+    const appear = Math.max(easeOutBack(segment(drop, 0, 0.2), 1.3), 0);
+    const base = this.size * 0.58 * appear;
+    cherry.scale.set(base * (1 + 0.16 * jiggle), base * (1 - 0.28 * jiggle), base * (1 + 0.16 * jiggle));
     cherry.position.copy(this.cherryRest);
-    cherry.position.y += this.size * (0.63 * (1 - fall) + 0.065 * Math.sin(Math.PI * bounce) ** 2);
+    cherry.position.y += this.size * 0.63 * height;
+    cherry.rotation.z = 0.12 * jiggle;
   }
 
   moveKnife() {
@@ -194,13 +229,21 @@ export default class AnimPink {
     const { start, end } = this.cuts[index];
     const previous = this.cuts[index - 1];
     const time = sequence - index;
-    const traverse = smoothstep(time, 0.32, 0.76);
-    const depth = smoothstep(time, 0.16, 0.32) * (1 - smoothstep(time, 0.76, 0.94));
-    const arrival = smoothstep(time, 0, 0.16);
-    const scale = smoothstep(sequence, 0, 0.16) * (1 - smoothstep(sequence, this.cuts.length - 0.06, this.cuts.length));
+    const traverse = easeInOutSine(segment(time, 0.32, 0.78));
+    const plunge = easeInCubic(segment(time, 0.2, 0.32));
+    const withdraw = easeOutCubic(segment(time, 0.78, 0.94));
+    const depth = plunge * (1 - withdraw);
+    const arrival = easeInOutSine(segment(time, 0, 0.16));
+    const windup = bump(segment(time, 0.1, 0.24));
+    const sawing = bump(segment(time, 0.32, 0.78));
+    const appear = segment(sequence, 0, 0.16);
+    const vanish = segment(sequence, this.cuts.length - 0.08, this.cuts.length);
+    const scale = Math.max(easeOutBack(appear, 1.6), 0) * (1 - easeInCubic(vanish));
     knife.scale.copy(this.knifeScale).multiplyScalar(scale);
-    knife.position.lerpVectors(start, end, traverse);
     const yaw = Math.atan2(start.z - end.z, end.x - start.x);
+    const edgeLength = start.distanceTo(end);
+    const saw = Math.sin(time * Math.PI * 16) * this.size * 0.035 * sawing;
+    knife.position.lerpVectors(start, end, clamp(traverse + saw / Math.max(edgeLength, 1e-6), 0, 1));
     knife.rotation.y = yaw;
     if (previous && time < 0.16) {
       knife.position.lerpVectors(previous.end, start, arrival);
@@ -208,7 +251,9 @@ export default class AnimPink {
       const turn = Math.atan2(Math.sin(yaw - previousYaw), Math.cos(yaw - previousYaw));
       knife.rotation.y = previousYaw + arrival * turn;
     }
-    knife.position.y = lerp(this.knifeTop, 0, depth);
+    knife.position.y = lerp(this.knifeTop + this.size * 0.1 * windup, 0, depth)
+      + this.size * 0.012 * Math.abs(Math.sin(time * Math.PI * 16)) * sawing;
+    knife.rotation.z = 0.32 * sawing + 0.18 * windup - 0.12 * withdraw * (1 - withdraw) * 4;
   }
 
   addWalls() {
@@ -273,27 +318,47 @@ export default class AnimPink {
     const world = this.mountain.group.matrixWorld;
     const offset = this.outward.clone().applyMatrix4(world).project(camera)
       .sub(projectedCorner.setFromMatrixPosition(world).project(camera));
-    const lift = smoothstep(this.progress, LIFT_START, LIFT_END) * this.size * 0.45;
-    const carryPhase = smoothstep(this.progress, CARRY_START, 1);
-    const carry = carryPhase && carryPhase * this.visibleCarry(this.travel, this.size * 0.45, world, offset);
-    const insert = 1 - smoothstep(this.progress, INSERT_START, INSERT_END);
+    const raise = segment(this.progress, LIFT_START, LIFT_END);
+    const carryWindow = segment(this.progress, CARRY_START, 1);
+    const hold = easeInOutSine(segment(this.progress, 0.94, 1));
+    const hover = this.size * HOVER * Math.sin(this.time * HOVER_SPEED) * hold;
+    const lift = (easeInOutCubic(raise) + 0.35 * bump(raise) ** 2 * raise) * this.size * LIFT_HEIGHT + hover;
+    const carryPhase = easeInOutCubic(carryWindow);
+    const carry = carryPhase && carryPhase * this.visibleCarry(this.travel, this.size * LIFT_HEIGHT, world, offset);
+    const insert = 1 - easeOutCubic(segment(this.progress, INSERT_START, INSERT_END));
+    const angle = LIFT_LEAN * bump(raise) * (1 - raise * 0.3)
+      - CARRY_LEAN * Math.sin(Math.PI * 2 * carryWindow) * (1 - hold)
+      + 0.025 * Math.sin(this.time * HOVER_SPEED * 0.7) * hold;
+    this.tilt.setFromAxisAngle(this.tiltAxis, angle);
+
+    this.offset.copy(this.outward).multiplyScalar(carry);
+    this.offset.y = lift;
+    this.pivot.set(this.center.x, this.pivotY, this.center.z).add(this.offset);
+
     const spatula = this.spatula.group;
     spatula.visible = this.progress > INSERT_START;
     const approach = spatula.visible && insert * this.offscreenEntry(world, offset);
     spatula.position.copy(this.center).addScaledVector(this.outward, carry + approach);
     spatula.position.y = lift - 0.045;
+    spatula.position.sub(this.pivot).applyQuaternion(this.tilt).add(this.pivot);
+    spatula.quaternion.multiplyQuaternions(this.tilt, this.spatulaYaw);
 
     const { section } = this;
-    section.position.copy(this.originalPosition).addScaledVector(this.outward, carry);
-    section.position.y += lift;
+    if (raise === 0 && carryWindow === 0) {
+      section.position.copy(this.originalPosition);
+      section.quaternion.copy(this.originalQuaternion);
+      section.updateWorldMatrix(true, false);
+      for (const { material, original } of this.clipSets) material.clippingPlanes = original;
+      return;
+    }
+    this.relative.set(this.center.x, this.pivotY, this.center.z);
+    section.position.copy(this.originalPosition).add(this.offset).add(this.relative)
+      .sub(this.relative.applyQuaternion(this.tilt));
+    section.quaternion.multiplyQuaternions(this.tilt, this.originalQuaternion);
     section.updateWorldMatrix(true, false);
     this.worldDelta.multiplyMatrices(section.matrixWorld, this.inverseWorld);
     this.normalMatrix.getNormalMatrix(this.worldDelta);
     for (const { material, original, moving } of this.clipSets) {
-      if (lift === 0 && carry === 0) {
-        material.clippingPlanes = original;
-        continue;
-      }
       moving.forEach((plane, index) => plane.copy(original[index]).applyMatrix4(this.worldDelta, this.normalMatrix));
       material.clippingPlanes = moving;
     }
@@ -303,6 +368,7 @@ export default class AnimPink {
     this.disposed = true;
     if (!this.section) return;
     this.progress = 0;
+    this.timeline.value = 0;
     this.moveSlice();
     this.removeWalls();
     this.knife.dispose();

@@ -44,8 +44,10 @@ function glowTexture() {
   const context = canvas.getContext("2d");
   const center = size / 2;
   const gradient = context.createRadialGradient(center, center, 0, center, center, center);
-  gradient.addColorStop(0, "rgba(255,255,255,1)");
-  gradient.addColorStop(0.3, "rgba(255,255,255,0.8)");
+  gradient.addColorStop(0, "rgba(255,255,255,0)");
+  gradient.addColorStop(0.27, "rgba(255,255,255,0)");
+  gradient.addColorStop(0.33, "rgba(255,255,255,1)");
+  gradient.addColorStop(0.42, "rgba(255,255,255,0.8)");
   gradient.addColorStop(0.6, "rgba(255,255,255,0.2)");
   gradient.addColorStop(1, "rgba(255,255,255,0)");
   context.fillStyle = gradient;
@@ -100,7 +102,7 @@ export default class BlackHole {
     tilt.rotation.x = 0.35;
     tilt.add(this.disc);
 
-    const glow = new THREE.Mesh(
+    this.glow = new THREE.Mesh(
       new THREE.PlaneGeometry(1.9, 1.9),
       new THREE.MeshBasicMaterial({
         map: glowTexture(),
@@ -109,9 +111,12 @@ export default class BlackHole {
         opacity: 0.8,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        depthTest: false,
       }),
     );
+    this.glow.renderOrder = 3;
     const parentRotation = new THREE.Quaternion();
+    const glow = this.glow;
     glow.onBeforeRender = (renderer, scene, camera) => {
       glow.parent.getWorldQuaternion(parentRotation);
       glow.quaternion.copy(parentRotation.invert().multiply(camera.quaternion));
@@ -121,12 +126,20 @@ export default class BlackHole {
     this.body.add(glow, horizon, tilt);
     this.setSize(1);
     this.setSpin(0);
+    this.setGlow(1);
   }
 
   setSize(t) {
     const size = Math.max(t, 0);
     this.body.scale.setScalar(Math.max(size, 0.0001));
     this.body.visible = size > 0.0001;
+  }
+
+  setGlow(t) {
+    const amount = Math.max(t, 0);
+    this.glow.material.opacity = Math.min(0.8 * amount, 1);
+    this.glow.scale.setScalar(0.75 + 0.25 * amount);
+    this.disc.material.emissiveIntensity = 1.6 * (0.7 + 0.3 * amount);
   }
 
   setSpin(angle) {

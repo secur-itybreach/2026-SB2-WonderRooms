@@ -35,8 +35,8 @@ export default class App {
     stations.createAnims({ mountain, theme });
     const sync = new Sync(stations.items, config);
 
-    stage.start((delta, elapsed) => {
-      stations.update(delta, elapsed);
+    stage.start((delta) => {
+      stations.update(delta);
       stage.render(scene);
     });
 

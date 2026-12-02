@@ -1,6 +1,11 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
+const bakedTextures = {
+  MountainTop: new URL("./Test/Textures/Images-Textures/Mountain_Texture_top.png", import.meta.url).href,
+  MountainSides: new URL("./Test/Textures/Images-Textures/Mountain_Wax_Sides.png", import.meta.url).href,
+};
+
 export default class MountainModel {
   constructor({
     file = "moutain-test.glb",
@@ -9,6 +14,7 @@ export default class MountainModel {
     z = 0,
     rotation = -Math.PI / 2,
     sections = [],
+    textures = bakedTextures,
   } = {}) {
     this.group = new THREE.Group();
     this.group.position.set(x, 0, z);
@@ -19,8 +25,13 @@ export default class MountainModel {
       sections.map((bounds) => [bounds.id, { bounds, model: null, materials: [], color: null }]),
     );
 
-    new GLTFLoader().load(file, (gltf) => {
-      if (this.disposed) return;
+    this.textures = [];
+    Promise.all([new GLTFLoader().loadAsync(file), loadTextures(textures)]).then(([gltf, maps]) => {
+      this.textures = Object.values(maps);
+      if (this.disposed) {
+        this.textures.forEach((texture) => texture.dispose());
+        return;
+      }
       const model = gltf.scene;
       model.rotation.y = rotation;
 
@@ -38,6 +49,7 @@ export default class MountainModel {
       model.traverse((child) => {
         if (child.isMesh) meshes.push(child);
       });
+      applyTextures(meshes, maps);
       this.heightGrid = buildHeightGrid(meshes, 192);
 
       if (this.sections.size === 0) {
@@ -212,6 +224,7 @@ export default class MountainModel {
       [child.material].flat().forEach((material) => resources.add(material));
     });
     for (const resource of resources) resource.dispose();
+    this.textures.forEach((texture) => texture.dispose());
     this.group.removeFromParent();
   }
 }
@@ -292,6 +305,32 @@ export function splitGeometry(geometry, matrix, boundsList) {
     piece.boundingSphere = geometry.boundingSphere.clone();
     return piece;
   });
+}
+
+async function loadTextures(urls) {
+  const loader = new THREE.TextureLoader();
+  const entries = await Promise.all(
+    Object.entries(urls).map(async ([name, url]) => {
+      const texture = await loader.loadAsync(url);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.flipY = false;
+      texture.anisotropy = 8;
+      return [name, texture];
+    }),
+  );
+  return Object.fromEntries(entries);
+}
+
+function applyTextures(meshes, maps) {
+  for (const mesh of meshes) {
+    for (const material of [mesh.material].flat()) {
+      const map = maps[material.name];
+      if (!map) continue;
+      material.map = map;
+      material.color.set(0xffffff);
+      material.needsUpdate = true;
+    }
+  }
 }
 
 function buildHeightGrid(meshes, n) {
