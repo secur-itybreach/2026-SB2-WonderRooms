@@ -1,5 +1,14 @@
 import * as THREE from "three";
 
+// nombre d'objets qui peuvent enfoncer le sol en même temps (Flowmart + parking)
+export const CRUSH_COUNT = 2;
+
+// couleurs de l'herbe vivante et sèche
+const GRASS_DARK = new THREE.Color("#3d7a37");
+const GRASS_LIGHT = new THREE.Color("#93c25a");
+const DRY_DARK = new THREE.Color("#7a6630");
+const DRY_LIGHT = new THREE.Color("#c4a85c");
+
 export default class GroundEffect {
   constructor({
     mountain,
@@ -14,23 +23,25 @@ export default class GroundEffect {
     this.edge = edge;
     this.origin = mountain.group.getWorldPosition(new THREE.Vector3());
     this.bounds = mountain.getSectionBounds(sectionId);
-    this.crush = { x: 0, z: 0, cos: 1, sin: 0, halfX: 0, halfZ: 0, bottom: 0, strength: 0 };
+    this.crushes = Array.from({ length: CRUSH_COUNT }, () => ({
+      x: 0, z: 0, cos: 1, sin: 0, halfX: 0, halfZ: 0, bottom: 0, strength: 0,
+    }));
 
     const { xMin, xMax, zMin, zMax } = this.bounds;
     const o = this.origin;
     this.uniforms = {
       uGrowth: { value: 0 },
-      uCrushStrength: { value: 0 },
-      uCrushBottom: { value: 0 },
-      uCrushCenter: { value: new THREE.Vector2() },
-      uCrushRot: { value: new THREE.Vector2(1, 0) },
-      uCrushHalf: { value: new THREE.Vector2() },
+      uCrushStrength: { value: new Array(CRUSH_COUNT).fill(0) },
+      uCrushBottom: { value: new Array(CRUSH_COUNT).fill(0) },
+      uCrushCenter: { value: Array.from({ length: CRUSH_COUNT }, () => new THREE.Vector2()) },
+      uCrushRot: { value: Array.from({ length: CRUSH_COUNT }, () => new THREE.Vector2(1, 0)) },
+      uCrushHalf: { value: Array.from({ length: CRUSH_COUNT }, () => new THREE.Vector2()) },
       uCrushFalloff: { value: falloff },
       uCrushSlope: { value: slope },
       uCrushEdge: { value: edge },
       uCrushBounds: { value: new THREE.Vector4(xMin + o.x, xMax + o.x, zMin + o.z, zMax + o.z) },
-      uGrassDark: { value: new THREE.Color("#3d7a37") },
-      uGrassLight: { value: new THREE.Color("#93c25a") },
+      uGrassDark: { value: GRASS_DARK.clone() },
+      uGrassLight: { value: GRASS_LIGHT.clone() },
       uDirt: { value: new THREE.Color("#6e5236") },
     };
 
@@ -66,8 +77,16 @@ export default class GroundEffect {
     this.uniforms.uGrowth.value = growth;
   }
 
-  setCrush(slab, bottom, strength) {
-    const c = this.crush;
+  // dead : 0 = herbe verte, 1 = herbe sèche brun-jaune
+  setDead(dead) {
+    const u = this.uniforms;
+    u.uGrassDark.value.copy(GRASS_DARK).lerp(DRY_DARK, dead);
+    u.uGrassLight.value.copy(GRASS_LIGHT).lerp(DRY_LIGHT, dead);
+  }
+
+  // index : 0 = Flowmart, 1 = parking
+  setCrush(index, slab, bottom, strength) {
+    const c = this.crushes[index];
     Object.assign(c, {
       x: slab.x,
       z: slab.z,
@@ -79,11 +98,11 @@ export default class GroundEffect {
       strength,
     });
     const u = this.uniforms;
-    u.uCrushCenter.value.set(c.x + this.origin.x, c.z + this.origin.z);
-    u.uCrushRot.value.set(c.cos, c.sin);
-    u.uCrushHalf.value.set(c.halfX, c.halfZ);
-    u.uCrushBottom.value = bottom + this.origin.y;
-    u.uCrushStrength.value = strength;
+    u.uCrushCenter.value[index].set(c.x + this.origin.x, c.z + this.origin.z);
+    u.uCrushRot.value[index].set(c.cos, c.sin);
+    u.uCrushHalf.value[index].set(c.halfX, c.halfZ);
+    u.uCrushBottom.value[index] = bottom + this.origin.y;
+    u.uCrushStrength.value[index] = strength;
   }
 
   growAt(x, z) {
@@ -98,24 +117,27 @@ export default class GroundEffect {
   }
 
   heightAt(x, z) {
-    const y = this.mountain.heightAt(x, z);
-    if (y === null || this.crush.strength === 0) return y;
-    return this.crushHeight(x, z, y);
+    let y = this.mountain.heightAt(x, z);
+    if (y === null) return y;
+    for (const crush of this.crushes) {
+      if (crush.strength !== 0) y = this.crushHeight(crush, x, z, y);
+    }
+    return y;
   }
 
-  crushHeight(x, z, y) {
-    const cap = this.capAt(x, z);
+  crushHeight(crush, x, z, y) {
+    const cap = this.capAt(crush, x, z);
     const k = SMOOTH;
     const h = THREE.MathUtils.clamp(0.5 + (0.5 * (cap - y)) / k, 0, 1);
     const pressed = THREE.MathUtils.lerp(cap, y, h) - k * h * (1 - h);
-    return THREE.MathUtils.lerp(y, pressed, this.crush.strength * this.taperAt(x, z));
+    return THREE.MathUtils.lerp(y, pressed, crush.strength * this.taperAt(x, z));
   }
 
-  capAt(x, z) {
-    const d = Math.max(slabDistance(this.crush, x, z), 0);
+  capAt(crush, x, z) {
+    const d = Math.max(slabDistance(crush, x, z), 0);
     const f = this.falloff;
     const rise = d < f ? (0.5 * d * d) / f : d - 0.5 * f;
-    return this.crush.bottom + this.slope * rise;
+    return crush.bottom + this.slope * rise;
   }
 
   taperAt(x, z) {
@@ -144,11 +166,12 @@ const SMOOTH = 0.03;
 
 const SHARED_PARS = `
 uniform float uGrowth;
-uniform float uCrushStrength;
-uniform float uCrushBottom;
-uniform vec2 uCrushCenter;
-uniform vec2 uCrushRot;
-uniform vec2 uCrushHalf;
+#define CRUSH_COUNT ${CRUSH_COUNT}
+uniform float uCrushStrength[CRUSH_COUNT];
+uniform float uCrushBottom[CRUSH_COUNT];
+uniform vec2 uCrushCenter[CRUSH_COUNT];
+uniform vec2 uCrushRot[CRUSH_COUNT];
+uniform vec2 uCrushHalf[CRUSH_COUNT];
 uniform float uCrushFalloff;
 uniform float uCrushSlope;
 uniform float uCrushEdge;
@@ -162,18 +185,29 @@ float greenGrowAt(vec2 p) {
   return 0.02 + 0.48 * clamp(n, 0.0, 1.0);
 }
 
-float crushBox(vec2 xz) {
-  vec2 p = xz - uCrushCenter;
-  p = vec2(uCrushRot.x * p.x - uCrushRot.y * p.y, uCrushRot.y * p.x + uCrushRot.x * p.y);
-  vec2 q = abs(p) - uCrushHalf;
+float crushBox(vec2 xz, vec2 center, vec2 rot, vec2 halfSize) {
+  vec2 p = xz - center;
+  p = vec2(rot.x * p.x - rot.y * p.y, rot.y * p.x + rot.x * p.y);
+  vec2 q = abs(p) - halfSize;
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
 }
 
-float crushCap(vec2 xz) {
-  float d = max(crushBox(xz), 0.0);
+float crushCapOne(vec2 xz, vec2 center, vec2 rot, vec2 halfSize, float bottom) {
+  float d = max(crushBox(xz, center, rot, halfSize), 0.0);
   float f = uCrushFalloff;
   float rise = d < f ? 0.5 * d * d / f : d - 0.5 * f;
-  return uCrushBottom + uCrushSlope * rise;
+  return bottom + uCrushSlope * rise;
+}
+
+// sol le plus bas imposé par les objets posés (sert à calculer l'inclinaison du sol)
+float crushCap(vec2 xz) {
+  float cap = 1e5;
+  for (int i = 0; i < CRUSH_COUNT; i++) {
+    if (uCrushStrength[i] != 0.0) {
+      cap = min(cap, crushCapOne(xz, uCrushCenter[i], uCrushRot[i], uCrushHalf[i], uCrushBottom[i]));
+    }
+  }
+  return cap;
 }
 
 float crushTaper(vec2 xz) {
@@ -181,13 +215,22 @@ float crushTaper(vec2 xz) {
   return smoothstep(0.0, uCrushEdge, min(inside.x, inside.y));
 }
 
+// enfonce le sol sous chaque objet, l'un après l'autre
 vec2 crushTerrain(vec3 world) {
-  float cap = crushCap(world.xz);
   float k = ${SMOOTH.toFixed(3)};
-  float h = clamp(0.5 + 0.5 * (cap - world.y) / k, 0.0, 1.0);
-  float pressed = mix(cap, world.y, h) - k * h * (1.0 - h);
-  float w = uCrushStrength * crushTaper(world.xz);
-  return vec2(mix(world.y, pressed, w), (1.0 - h) * w);
+  float taper = crushTaper(world.xz);
+  float y = world.y;
+  float weight = 0.0;
+  for (int i = 0; i < CRUSH_COUNT; i++) {
+    if (uCrushStrength[i] == 0.0) continue;
+    float cap = crushCapOne(world.xz, uCrushCenter[i], uCrushRot[i], uCrushHalf[i], uCrushBottom[i]);
+    float h = clamp(0.5 + 0.5 * (cap - y) / k, 0.0, 1.0);
+    float pressed = mix(cap, y, h) - k * h * (1.0 - h);
+    float w = uCrushStrength[i] * taper;
+    y = mix(y, pressed, w);
+    weight = max(weight, (1.0 - h) * w);
+  }
+  return vec2(y, weight);
 }
 `;
 

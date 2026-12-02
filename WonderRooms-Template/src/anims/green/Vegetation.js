@@ -24,6 +24,9 @@ const SPECIES = [
 const WIND = new THREE.Vector2(0.8, 0.6);
 const BLAST_RADIUS = 0.5;
 const CRUSHED_TINT = new THREE.Color().setRGB(3, 0.75, 0.4);
+// végétation morte : les verts deviennent brun-jaune (multiplie la couleur des plantes)
+const DEAD_TINT = new THREE.Color().setRGB(3.2, 0.7, 0.45);
+const DEAD_DROOP = 0.3; // les plantes mortes s'affaissent de 30 %
 
 export default class Vegetation {
   constructor({ mountain, ground, bounds, margin = 0.08 }) {
@@ -98,6 +101,7 @@ export default class Vegetation {
         rest: new THREE.Vector2(THREE.MathUtils.randFloatSpread(0.12), THREE.MathUtils.randFloatSpread(0.12)),
         start: this.ground.growAt(x, z) + THREE.MathUtils.randFloat(...def.delay),
         phase: Math.random() * Math.PI * 2,
+        deathSpeed: THREE.MathUtils.randFloat(0.75, 1), // toutes les plantes ne meurent pas pareil
         squash: 1,
         bend: 0,
         bendTarget: 0,
@@ -124,7 +128,8 @@ export default class Vegetation {
     }
   }
 
-  update(delta, growth, slab, recover) {
+  // dead : 0 = vivante, 0.5 = morte (brun-jaune et affaissée), 1 = disparue
+  update(delta, growth, slabs, recover, dead = 0) {
     this.time += delta;
     this.group.visible = growth > 0;
     if (growth <= 0) {
@@ -133,19 +138,26 @@ export default class Vegetation {
       return;
     }
     this.reset = false;
+    const dying = dead > 0 || this.wasDead;
+    const wither = Math.min(dead * 2, 1); // première moitié : brunit et s'affaisse
+    this.wasDead = dead > 0;
 
     for (const { def, mesh, plants } of this.species) {
       let colorsChanged = false;
       plants.forEach((plant, i) => {
         const g = THREE.MathUtils.clamp((growth - plant.start) / def.grow, 0, 1);
-        const size = easeOutBack(g);
+        // deuxième moitié : rétrécit puis disparaît, chaque plante à un moment différent
+        const vanishStart = 0.5 + (1 - plant.deathSpeed) * 1.2;
+        const vanish = THREE.MathUtils.smoothstep(dead, vanishStart, vanishStart + 0.2);
+        const size = easeOutBack(g) * (1 - vanish);
         if (size <= 0.001) {
           mesh.setMatrixAt(i, this.matrix.makeScale(0, 0, 0));
           return;
         }
         const base = this.ground.heightAt(plant.x, plant.z) ?? plant.y;
 
-        if (slab && slabDistance(slab, plant.x, plant.z) < plant.radius) {
+        const slab = slabs.find((s) => slabDistance(s, plant.x, plant.z) < plant.radius);
+        if (slab) {
           const top = plant.height * size;
           plant.squash = Math.min(plant.squash, Math.max((slab.bottom - base) / top, 0.04));
         } else if (recover) {
@@ -164,15 +176,17 @@ export default class Vegetation {
         if (angle < 1e-5) this.quaternion.identity();
         this.quaternion.multiply(this.yaw.setFromAxisAngle(this.up, plant.yaw));
 
-        if (plant.squash < 1 || plant.crushed) {
-          this.tint.setRGB(1, 1, 1).lerp(CRUSHED_TINT, (1 - plant.squash) * 0.8);
+        if (plant.squash < 1 || plant.crushed || dying) {
+          this.tint.setRGB(1, 1, 1).lerp(DEAD_TINT, wither * plant.deathSpeed);
+          this.tint.lerp(CRUSHED_TINT, (1 - plant.squash) * 0.8);
           mesh.setColorAt(i, this.color.copy(plant.color).multiply(this.tint));
           plant.crushed = plant.squash < 1;
           colorsChanged = true;
         }
 
         const spread = 1 + (1 - plant.squash) * 0.35;
-        this.scale.set(plant.width * size * spread, plant.height * size * plant.squash, plant.width * size * spread);
+        const droop = 1 - DEAD_DROOP * wither * plant.deathSpeed;
+        this.scale.set(plant.width * size * spread, plant.height * size * plant.squash * droop, plant.width * size * spread);
         this.position.set(plant.x, base - plant.height * 0.06, plant.z);
         mesh.setMatrixAt(i, this.matrix.compose(this.position, this.quaternion, this.scale));
       });
