@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import Cherry from "./Cherry.js";
+import Candle from "./Candle.js";
 import Knife from "./Knife.js";
 import Spatula from "./Spatula.js";
 import Sprinkles from "./Sprinkles.js";
@@ -10,8 +10,8 @@ import { Timeline, bounces, bump, easeInCubic, easeInOutCubic, easeInOutSine, ea
 const DURATION_IN = 9;
 const DURATION_OUT = 6;
 const SPRINKLES_END = 0.22;
-const CHERRY_START = 0.17;
-const CHERRY_END = 0.36;
+const CANDLE_START = 0.17;
+const CANDLE_END = 0.36;
 const CUTS_START = 0.33;
 const CUTS_END = 0.65;
 const INSERT_START = 0.61;
@@ -140,12 +140,12 @@ export default class AnimPink {
           hop: lerp(0.02, 0.05, Math.random()),
         };
       });
-      this.cherry = new Cherry();
-      this.cherry.group.scale.setScalar(this.size * 0.58);
-      this.cherry.group.visible = false;
-      this.cherryRest = this.toSectionLocal(this.center.x, this.heightAt(this.center.x, this.center.z), this.center.z);
-      this.cherry.group.position.copy(this.cherryRest);
-      section.add(this.cherry.group);
+      this.candle = new Candle();
+      this.candle.group.scale.setScalar(this.size * 0.58);
+      this.candle.group.visible = false;
+      this.candleRest = this.toSectionLocal(this.center.x, this.heightAt(this.center.x, this.center.z), this.center.z);
+      this.candle.group.position.copy(this.candleRest);
+      section.add(this.candle.group);
       const box = new THREE.Box3().setFromObject(section).applyMatrix4(parentInverse);
       box.min.set(xMin, Math.min(box.min.y, 0), zMin);
       box.max.x = xMax;
@@ -171,6 +171,7 @@ export default class AnimPink {
     const moving = this.timeline.update(this.active, delta);
     if (!moving && this.timeline.value === 0) return;
     this.time += delta;
+    this.candle.update(delta); // la flamme vacille tout le temps
     if (!moving) {
       this.moveSlice();
       return;
@@ -207,16 +208,16 @@ export default class AnimPink {
       this.sprinkles.commit();
     }
 
-    const drop = segment(this.progress, CHERRY_START, CHERRY_END);
+    const drop = segment(this.progress, CANDLE_START, CANDLE_END);
     const { height, jiggle } = bounces(drop, 2, 0.34);
-    const cherry = this.cherry.group;
-    cherry.visible = drop > 0;
+    const candle = this.candle.group;
+    candle.visible = drop > 0;
     const appear = Math.max(easeOutBack(segment(drop, 0, 0.2), 1.3), 0);
     const base = this.size * 0.58 * appear;
-    cherry.scale.set(base * (1 + 0.16 * jiggle), base * (1 - 0.28 * jiggle), base * (1 + 0.16 * jiggle));
-    cherry.position.copy(this.cherryRest);
-    cherry.position.y += this.size * 0.63 * height;
-    cherry.rotation.z = 0.12 * jiggle;
+    candle.scale.set(base * (1 + 0.16 * jiggle), base * (1 - 0.28 * jiggle), base * (1 + 0.16 * jiggle));
+    candle.position.copy(this.candleRest);
+    candle.position.y += this.size * 0.63 * height;
+    candle.rotation.z = 0.12 * jiggle;
   }
 
   moveKnife() {
@@ -373,7 +374,7 @@ export default class AnimPink {
     this.removeWalls();
     this.knife.dispose();
     this.spatula.dispose();
-    this.cherry.dispose();
+    this.candle.dispose();
     this.sprinkles.dispose();
     this.section = null;
   }
