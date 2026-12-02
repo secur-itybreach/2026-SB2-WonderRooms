@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="716.445135886" height="860" viewBox="0 0 716.445135886 860"
+     shape-rendering="crispEdges">
+  <title>WonderRooms mountain section grid</title>
+  <desc>Top-down terrain bounds. Project X increases to the right and Z increases down. Each SVG unit equals 0.01 project units.</desc>
+  <rect id="orange" x="0" y="0" width="358.222567943" height="230" fill="#e88b35"/>
+  <rect id="black" x="358.222567943" y="0" width="358.222567943" height="230" fill="#14161b"/>
+  <rect id="red" x="0" y="230" width="358.222567943" height="250" fill="#e04848"/>
+  <rect id="blue" x="358.222567943" y="230" width="358.222567943" height="250" fill="#3a86e8"/>
+  <rect id="green" x="0" y="480" width="358.222567943" height="380" fill="#7ec96a"/>
+  <rect id="pink" x="358.222567943" y="480" width="358.222567943" height="380" fill="#f078a8"/>
+</svg>

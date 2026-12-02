@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="716.445135886" height="860" viewBox="0 0 716.445135886 860">
+  <title>WonderRooms mountain section grid wireframe</title>
+  <desc>Top-down terrain bounds. Project X increases to the right and Z increases down. Each SVG unit equals 0.01 project units.</desc>
+  <rect width="716.445135886" height="860" fill="#000"/>
+  <g fill="none" stroke="#fff" stroke-width="4">
+    <rect x="2" y="2" width="712.445135886" height="856"/>
+    <path d="M 358.222567943 2 V 858 M 2 230 H 714.445135886 M 2 480 H 714.445135886"/>
+  </g>
+</svg>

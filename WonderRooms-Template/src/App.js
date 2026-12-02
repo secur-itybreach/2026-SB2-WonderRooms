@@ -5,6 +5,7 @@ import Lights from "./Lights.js";
 import Stations from "./Stations.js";
 import MountainModel from "./MountainModel.js";
 import LocalSync from "./LocalSync.js";
+import SectionGobo from "./SectionGobo.js";
 
 export default class App {
   static async create() {
@@ -32,6 +33,8 @@ export default class App {
     });
     const mountain = new MountainModel({ sections: stations.sectionBounds() });
     scene.add(mountain.group);
+    const gobo = new SectionGobo({ mountain });
+    scene.add(gobo.group);
     stations.createAnims({ mountain, theme });
     const sync = new Sync(stations.items, config);
 
@@ -43,6 +46,7 @@ export default class App {
     this.dispose = () => {
       sync.dispose();
       stations.dispose();
+      gobo.dispose();
       mountain.dispose();
       lights.dispose();
       floor.dispose();
