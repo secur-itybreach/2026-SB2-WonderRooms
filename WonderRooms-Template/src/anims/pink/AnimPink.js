@@ -12,6 +12,8 @@ const DURATION_OUT = 6;
 const SPRINKLES_END = 0.22;
 const CANDLE_START = 0.17;
 const CANDLE_END = 0.36;
+const KNIFE_SIZE = 0.52; // taille du couteau (par rapport à la part de gâteau)
+const SPATULA_Y = -0.021; // hauteur du dessous de la spatule : entre la table (≈ -0.024) et le dessous du gâteau (0)
 const CUTS_START = 0.33;
 const CUTS_END = 0.65;
 const INSERT_START = 0.61;
@@ -51,7 +53,8 @@ export default class AnimPink {
     this.normalMatrix = new THREE.Matrix3();
     this.projectedCorner = new THREE.Vector3();
 
-    mountain.ready.then(() => {
+    // attend la montagne et les modèles du couteau et de la spatule
+    Promise.all([mountain.ready, Knife.load(), Spatula.load()]).then(() => {
       if (this.disposed) return;
       const section = mountain.getSectionGroup(sectionId);
       const bounds = mountain.getSectionBounds(sectionId);
@@ -95,7 +98,7 @@ export default class AnimPink {
       this.knifeTop += this.size * 0.25;
       this.knife = new Knife();
       this.knife.group.rotation.order = "YXZ";
-      this.knifeScale = new THREE.Vector3(this.size * 0.22, this.size * 0.52, this.size * 0.22);
+      this.knifeScale = new THREE.Vector3().setScalar(this.size * KNIFE_SIZE);
       this.knife.group.visible = false;
 
       this.camera = camera;
@@ -116,9 +119,11 @@ export default class AnimPink {
       const bladeLength = alongX ? width : depth;
       const bladeWidth = alongX ? depth : width;
       this.travel = bladeLength + this.size * 0.08;
-      this.spatula = new Spatula({ bladeWidth: bladeWidth * 0.96, bladeLength });
+      // manche de la spatule aussi épais que celui du couteau
+      const handleWidth = this.knife.handleWidth * this.size * KNIFE_SIZE;
+      this.spatula = new Spatula({ bladeWidth: bladeWidth * 0.96, bladeLength, handleWidth });
       this.spatula.group.position.copy(this.center);
-      this.spatula.group.position.y = -0.045;
+      this.spatula.group.position.y = SPATULA_Y;
       this.spatula.group.rotation.y = Math.atan2(-this.outward.x, -this.outward.z);
       this.spatulaYaw.copy(this.spatula.group.quaternion);
       this.tiltAxis = new THREE.Vector3(this.outward.z, 0, -this.outward.x).normalize();
@@ -254,7 +259,8 @@ export default class AnimPink {
     }
     knife.position.y = lerp(this.knifeTop + this.size * 0.1 * windup, 0, depth)
       + this.size * 0.012 * Math.abs(Math.sin(time * Math.PI * 16)) * sawing;
-    knife.rotation.z = 0.32 * sawing + 0.18 * windup - 0.12 * withdraw * (1 - withdraw) * 4;
+    // négatif = le manche part vers l'avant (sens de la coupe), le tranchant mène
+    knife.rotation.z = -(0.32 * sawing + 0.18 * windup - 0.12 * withdraw * (1 - withdraw) * 4);
   }
 
   addWalls() {
@@ -340,7 +346,7 @@ export default class AnimPink {
     spatula.visible = this.progress > INSERT_START;
     const approach = spatula.visible && insert * this.offscreenEntry(world, offset);
     spatula.position.copy(this.center).addScaledVector(this.outward, carry + approach);
-    spatula.position.y = lift - 0.045;
+    spatula.position.y = lift + SPATULA_Y;
     spatula.position.sub(this.pivot).applyQuaternion(this.tilt).add(this.pivot);
     spatula.quaternion.multiplyQuaternions(this.tilt, this.spatulaYaw);
 

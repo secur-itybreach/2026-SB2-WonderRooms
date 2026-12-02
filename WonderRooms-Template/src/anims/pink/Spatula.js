@@ -1,93 +1,140 @@
 import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { blackMaterial, metalMaterial, setGrainBounds } from "./Materials.js";
 
-const BASE_WIDTH = 1.6;
-const BASE_LENGTH = 2.2;
-const THICKNESS = 0.03;
-const RIM = 0.035;
+// --- RÉGLAGES ---
+const MODEL_URL = new URL("./asset/spatule.glb", import.meta.url).href;
+// épaisseur de la plaque : elle doit passer dans le petit espace entre la table et le gâteau,
+// sinon elle rentre dedans et ça fait des petites pointes qui clignotent
+export const PLATE_THICKNESS = 0.018;
 
-function bladeOutline(width, length, inset = 0) {
-  const halfBack = width / 2 - inset;
-  const halfFront = width * 0.36 - inset;
-  const back = -length / 2 + inset;
-  const shoulder = length * 0.22;
-  const tip = length / 2 - inset;
-  const shape = new THREE.Shape();
-  shape.moveTo(-halfBack, back);
-  shape.lineTo(halfBack, back);
-  shape.lineTo(halfFront, shoulder);
-  shape.quadraticCurveTo(halfFront * 0.9, tip, 0, tip);
-  shape.quadraticCurveTo(-halfFront * 0.9, tip, -halfFront, shoulder);
-  shape.closePath();
-  return shape;
-}
+// Dans spatule.glb comme dans l'animation : la plaque est à plat, le bout arrondi vers +z,
+// le manche part vers -z en remontant. La plaque est mise à la taille de la part de gâteau,
+// et amincie sans changer la forme du manche.
 
-function flatExtrude(shape, depth) {
-  const geometry = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 16 });
-  geometry.rotateX(Math.PI / 2);
-  geometry.translate(0, depth, 0);
-  return geometry;
-}
-
-function disposeObject(root) {
-  root.traverse((object) => {
-    object.geometry?.dispose();
-    const materials = Array.isArray(object.material) ? object.material : [object.material];
-    for (const material of materials) material?.dispose();
-  });
-}
+let modelPromise;
+let parts; // [{ geometry, isHandle }] avec les positions finales du modèle
+let plate; // mesures de la plaque dans le modèle
 
 export default class Spatula {
-  constructor({ bladeWidth = BASE_WIDTH, bladeLength = BASE_LENGTH } = {}) {
+  // à attendre avant de créer une spatule
+  static load() {
+    modelPromise ??= new GLTFLoader().loadAsync(MODEL_URL).then((gltf) => {
+      gltf.scene.updateMatrixWorld(true);
+      parts = [];
+      gltf.scene.traverse((object) => {
+        if (!object.isMesh) return;
+        parts.push({
+          geometry: object.geometry.clone().applyMatrix4(object.matrixWorld),
+          isHandle: object.material.name.startsWith("handle"),
+        });
+      });
+      plate = measurePlate(parts);
+    });
+    return modelPromise;
+  }
+
+  // handleWidth : largeur du manche (même unité que la plaque). Sans valeur, il grandit avec la plaque.
+  constructor({ bladeWidth = 1.6, bladeLength = 2.2, handleWidth = null } = {}) {
+    if (!parts) throw new Error("Spatula : appeler Spatula.load() avant");
+    this.handleWidth = handleWidth;
     this.group = new THREE.Group();
     this.group.name = "Spatula";
-
-    const steel = new THREE.MeshStandardMaterial({ color: 0xdfe3e8, metalness: 0.85, roughness: 0.25 });
-    const grip = new THREE.MeshStandardMaterial({ color: 0x2c2f38, roughness: 0.6 });
-
     this.blade = new THREE.Group();
-    const plate = new THREE.Mesh(flatExtrude(bladeOutline(BASE_WIDTH, BASE_LENGTH), THICKNESS), steel);
-    const rimShape = bladeOutline(BASE_WIDTH, BASE_LENGTH);
-    rimShape.holes.push(bladeOutline(BASE_WIDTH, BASE_LENGTH, RIM));
-    const rim = new THREE.Mesh(flatExtrude(rimShape, THICKNESS), steel);
-    rim.position.y = THICKNESS;
-    this.blade.add(plate, rim);
+    this.group.add(this.blade);
 
-    this.handle = new THREE.Group();
-    const neckLength = 0.55;
-    const neckGeometry = new THREE.BoxGeometry(0.16, THICKNESS * 1.5, neckLength);
-    neckGeometry.translate(0, 0, -neckLength / 2);
-    const neck = new THREE.Mesh(neckGeometry, steel);
-    neck.rotation.x = 0.45;
-
-    const handleLength = 1.5;
-    const handleGeometry = new THREE.CapsuleGeometry(0.09, handleLength, 4, 16);
-    handleGeometry.scale(1, 1, 0.6);
-    handleGeometry.rotateX(Math.PI / 2);
-    handleGeometry.translate(0, 0, -handleLength / 2 - 0.05);
-    const handle = new THREE.Mesh(handleGeometry, grip);
-    handle.position.set(0, Math.sin(0.45) * neckLength, -Math.cos(0.45) * neckLength);
-    handle.rotation.x = 0.18;
-    this.handle.add(neck, handle);
-
-    for (const mesh of [plate, rim, neck, handle]) {
+    // chaque spatule a sa copie de la géométrie (amincie selon sa taille)
+    this.meshes = parts.map(({ geometry, isHandle }) => {
+      const mesh = new THREE.Mesh(geometry.clone(), isHandle ? blackMaterial() : metalMaterial());
+      mesh.userData.source = geometry.attributes.position;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-    }
-    this.group.add(this.blade, this.handle);
+      this.blade.add(mesh);
+      return mesh;
+    });
     this.setSize(bladeWidth, bladeLength);
   }
 
   setSize(width, length) {
     const safeWidth = Math.max(width, 0.0001);
     const safeLength = Math.max(length, 0.0001);
-    this.blade.scale.set(safeWidth / BASE_WIDTH, 1, safeLength / BASE_LENGTH);
-    this.handle.position.set(0, THICKNESS, -safeLength / 2 + 0.02);
+    const scaleX = safeWidth / plate.width;
+    const scaleZ = safeLength / plate.length;
+    // le manche garde ses proportions : même échelle dans les 3 directions
+    const handleScale = this.handleWidth
+      ? this.handleWidth / plate.handleWidth
+      : Math.sqrt(scaleX * scaleZ);
+
+    // plaque : à la taille de la part, et fine (PLATE_THICKNESS)
+    // manche (+ la tige) : accroché à l'arrière de la plaque, à sa propre taille
+    const squash = PLATE_THICKNESS / (plate.top - plate.bottom);
+    const anchorZ = (plate.back - plate.centerZ) * scaleZ;
+    const margin = (plate.top - plate.bottom) * 0.01;
+    for (const mesh of this.meshes) {
+      const source = mesh.userData.source;
+      const position = mesh.geometry.attributes.position;
+      for (let index = 0; index < position.count; index++) {
+        const x = source.getX(index);
+        const y = source.getY(index);
+        const z = source.getZ(index);
+        const inPlate = y <= plate.top + margin && z >= plate.back - margin;
+        if (inPlate) {
+          position.setXYZ(index, (x - plate.centerX) * scaleX, (y - plate.bottom) * squash, (z - plate.centerZ) * scaleZ);
+        } else {
+          position.setXYZ(
+            index,
+            (x - plate.centerX) * handleScale,
+            PLATE_THICKNESS + (y - plate.top) * handleScale,
+            anchorZ + (z - plate.back) * handleScale,
+          );
+        }
+      }
+      position.needsUpdate = true;
+      mesh.geometry.computeBoundingBox();
+      mesh.geometry.computeBoundingSphere();
+    }
+    // grain du noir calé sur la nouvelle taille de la spatule
+    const bounds = new THREE.Box3();
+    for (const mesh of this.meshes) bounds.union(mesh.geometry.boundingBox);
+    for (const mesh of this.meshes) setGrainBounds(mesh.material, bounds);
     this.width = safeWidth;
     this.length = safeLength;
   }
 
   dispose() {
     this.group.removeFromParent();
-    disposeObject(this.group);
+    for (const mesh of this.meshes) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
   }
+}
+
+// La plaque = la partie large du modèle (le manche est étroit).
+function measurePlate(list) {
+  const points = [];
+  const handle = new THREE.Box3();
+  for (const { geometry, isHandle } of list) {
+    const position = geometry.attributes.position;
+    for (let index = 0; index < position.count; index++) {
+      const point = new THREE.Vector3().fromBufferAttribute(position, index);
+      points.push(point);
+      if (isHandle) handle.expandByPoint(point);
+    }
+  }
+  const box = new THREE.Box3().setFromPoints(points);
+  const halfWidth = (box.max.x - box.min.x) / 2;
+  const centerX = (box.max.x + box.min.x) / 2;
+  const wide = points.filter((point) => Math.abs(point.x - centerX) > halfWidth * 0.5);
+  const plateBox = new THREE.Box3().setFromPoints(wide);
+  return {
+    width: plateBox.max.x - plateBox.min.x,
+    length: plateBox.max.z - plateBox.min.z,
+    centerX,
+    centerZ: (plateBox.max.z + plateBox.min.z) / 2,
+    bottom: box.min.y,
+    top: plateBox.max.y,
+    back: plateBox.min.z, // arrière de la plaque, là où la tige du manche commence
+    handleWidth: handle.max.x - handle.min.x,
+  };
 }

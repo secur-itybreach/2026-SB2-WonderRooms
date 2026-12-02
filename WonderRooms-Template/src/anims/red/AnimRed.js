@@ -240,7 +240,10 @@ export default class AnimRed {
         entry.from.y + dz * travel + dx * curve,
       );
       const base = lerp(entry.fromHeight, entry.toHeight, travel);
-      lift = Math.max(lift, (ground + margin - base) / Math.sin(Math.PI * move) ** 0.7);
+      lift = Math.max(
+        lift,
+        (ground + margin - base) / Math.sin(Math.PI * move) ** 0.7,
+      );
     }
     return lift;
   }
@@ -359,7 +362,14 @@ export default class AnimRed {
           const pz = lerp(entry.to.y, z, travel);
           const py = lerp(entry.toHeight, height, travel);
           hidden =
-            this.screenDistance(px, py, pz, other.to.x, other.toHeight, other.to.y) <
+            this.screenDistance(
+              px,
+              py,
+              pz,
+              other.to.x,
+              other.toHeight,
+              other.to.y,
+            ) <
             this.screenGap() * (sample === 8 ? 1.4 : 1.1);
         }
       }
@@ -374,10 +384,20 @@ export default class AnimRed {
 
   // nouveau cercle de lignes (remplace le plus effacé s'il n'y a plus de place)
   addSpot(x, z) {
-    const spot = { x, z, radius: 0, maxRadius: 0, front: 0, strength: 1, owned: true };
+    const spot = {
+      x,
+      z,
+      radius: 0,
+      maxRadius: 0,
+      front: 0,
+      strength: 1,
+      owned: true,
+    };
     if (this.spots.length < SPOT_COUNT) this.spots.push(spot);
     else {
-      const faintest = this.spots.reduce((a, b) => (b.strength < a.strength ? b : a));
+      const faintest = this.spots.reduce((a, b) =>
+        b.strength < a.strength ? b : a,
+      );
       this.spots[this.spots.indexOf(faintest)] = spot;
     }
     this.recent.push(new THREE.Vector2(x, z));
@@ -448,13 +468,22 @@ export default class AnimRed {
       } else {
         const omega = Math.PI * 2 * FOLLOW_FREQUENCY;
         const dt = Math.min(delta, 1 / 30);
-        velocity.addScaledVector(offset.subVectors(body, target), -omega * omega * dt);
-        velocity.multiplyScalar(Math.max(1 - 2 * FOLLOW_DAMPING * omega * dt, 0));
+        velocity.addScaledVector(
+          offset.subVectors(body, target),
+          -omega * omega * dt,
+        );
+        velocity.multiplyScalar(
+          Math.max(1 - 2 * FOLLOW_DAMPING * omega * dt, 0),
+        );
         // s'écarte de l'autre OVNI s'ils se chevauchent à l'écran (celui qui scanne bouge peu)
         const other = this.ufos[(index + 1) % this.ufos.length];
         if (other !== entry && other.placed) {
           const push = this.screenPush(body, other.body);
-          if (push) velocity.addScaledVector(push, SEPARATION * dt * (scanning ? 0.15 : 1));
+          if (push)
+            velocity.addScaledVector(
+              push,
+              SEPARATION * dt * (scanning ? 0.15 : 1),
+            );
         }
         body.addScaledVector(velocity, dt);
         this.keepInside(body, velocity);
@@ -480,7 +509,10 @@ export default class AnimRed {
       x += entryX * away;
       z += entryZ * away;
       const hover =
-        Math.sin(this.time * BOB_SPEED + phase) * BOB_HEIGHT * this.ufoScale * descent;
+        Math.sin(this.time * BOB_SPEED + phase) *
+        BOB_HEIGHT *
+        this.ufoScale *
+        descent;
       const y = height + (1 - descent) * this.ufoScale * DESCENT_RATIO + hover;
 
       const group = ufo.group;
@@ -493,8 +525,18 @@ export default class AnimRed {
       if (entry.placed && delta > 0) {
         const vx = (x - previous.x) / delta;
         const vz = (z - previous.z) / delta;
-        bank.x = damp(bank.x, clamp(vz * BANK, -BANK_LIMIT, BANK_LIMIT), BANK_RESPONSE, delta);
-        bank.y = damp(bank.y, clamp(-vx * BANK, -BANK_LIMIT, BANK_LIMIT), BANK_RESPONSE, delta);
+        bank.x = damp(
+          bank.x,
+          clamp(vz * BANK, -BANK_LIMIT, BANK_LIMIT),
+          BANK_RESPONSE,
+          delta,
+        );
+        bank.y = damp(
+          bank.y,
+          clamp(-vx * BANK, -BANK_LIMIT, BANK_LIMIT),
+          BANK_RESPONSE,
+          delta,
+        );
       }
       previous.set(x, y, z);
       entry.placed = group.visible;
@@ -508,7 +550,8 @@ export default class AnimRed {
 
       // --- rayon : s'allume doucement (petit vacillement), scanne, puis s'éteint ---
       const switchOn = segment(scanT, 0, 0.25);
-      const flicker = 1 - 0.25 * Math.sin(switchOn * Math.PI) * Math.sin(this.time * 25) ** 2;
+      const flicker =
+        1 - 0.25 * Math.sin(switchOn * Math.PI) * Math.sin(this.time * 25) ** 2;
       const switchOff = 1 - easeInOutSine(segment(scanT, 0.8, 1));
       const beam = scanning
         ? easeInOutSine(switchOn) * flicker * switchOff * beamsAllowed
@@ -531,15 +574,20 @@ export default class AnimRed {
       }
 
       // --- cercle de lignes qui grandit sous le rayon ---
-      if (scanning && beam > 0.05 && !entry.spot) entry.spot = this.addSpot(x, z);
+      if (scanning && beam > 0.05 && !entry.spot)
+        entry.spot = this.addSpot(x, z);
       if (entry.spot) {
         const grow = easeOutCubic(segment(scanT, 0.05, 0.6));
         const footprint = BEAM_RADIUS * entry.beamLength * this.ufoScale;
-        entry.spot.maxRadius = Math.max(entry.spot.maxRadius, footprint * SPOT_SIZE);
+        entry.spot.maxRadius = Math.max(
+          entry.spot.maxRadius,
+          footprint * SPOT_SIZE,
+        );
         entry.spot.radius = entry.spot.maxRadius * grow;
         entry.spot.front = scanning ? bump(grow) * beam : 0;
         // le vert s'efface quand le scan se termine
-        entry.spot.strength = 1 - easeInOutSine(segment(scanT, SPOT_FADE_START, 1));
+        entry.spot.strength =
+          1 - easeInOutSine(segment(scanT, SPOT_FADE_START, 1));
       }
     });
 
