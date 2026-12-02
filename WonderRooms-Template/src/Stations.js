@@ -56,7 +56,7 @@ export default class Stations {
     }));
   }
 
-  createAnims({ mountain, theme }) {
+  createAnims({ mountain, theme, table }) {
     for (const station of this.items) {
       const { Anim } = station;
       station.anim = new Anim({
@@ -65,6 +65,7 @@ export default class Stations {
         sectionId: station.id,
         color: station.color,
         theme,
+        table,
         camera: this.camera,
       });
     }

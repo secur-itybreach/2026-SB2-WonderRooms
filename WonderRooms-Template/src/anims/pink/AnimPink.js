@@ -1,26 +1,42 @@
 import * as THREE from "three";
+import CakeCap from "./CakeCap.js";
 import Candle from "./Candle.js";
+import Icing from "./Icing.js";
 import Knife from "./Knife.js";
-import Spatula from "./Spatula.js";
+import Spatula, { PLATE_THICKNESS } from "./Spatula.js";
 import Sprinkles from "./Sprinkles.js";
 import { createCakeSideMaterial } from "./CakeSideMaterial.js";
 import TerrainWall from "../shared/TerrainWall.js";
-import { Timeline, bounces, bump, easeInCubic, easeInOutCubic, easeInOutSine, easeInQuad, easeOutBack, easeOutCubic, segment } from "../shared/Motion.js";
+import { Timeline, bounces, bump, easeInCubic, easeInOutCubic, easeInOutSine, easeInQuad, easeOutBack, easeOutCubic, easeOutQuad, segment } from "../shared/Motion.js";
 
-const DURATION_IN = 9;
-const DURATION_OUT = 6;
-const SPRINKLES_END = 0.22;
-const CANDLE_START = 0.17;
-const CANDLE_END = 0.36;
-const KNIFE_SIZE = 0.52; // taille du couteau (par rapport à la part de gâteau)
-const SPATULA_Y = -0.021; // hauteur du dessous de la spatule : entre la table (≈ -0.024) et le dessous du gâteau (0)
-const CUTS_START = 0.33;
-const CUTS_END = 0.65;
-const INSERT_START = 0.61;
-const INSERT_END = 0.76;
-const LIFT_START = 0.73;
-const LIFT_END = 0.85;
-const CARRY_START = 0.82;
+const CUT_RATIO = 0.36;
+const CUT_MARGIN = 0.03;
+const TOP_SAMPLES = 64;
+const CAP_STEPS = 160;
+const TOP_BAND = 0.06;
+const SPRINKLE_CLEARANCE = 0.03;
+
+const DURATION_IN = 12.6;
+const DURATION_OUT = 7.5;
+const ICING_START = 0;
+const ICING_END = 2.4 / DURATION_IN;
+const SPRINKLES_START = 2 / DURATION_IN;
+const SPRINKLES_END = 4.2 / DURATION_IN;
+const CANDLE_START = 3.7 / DURATION_IN;
+const CANDLE_END = 5.4 / DURATION_IN;
+const CUTS_START = 5.1 / DURATION_IN;
+const CUTS_END = 7.9 / DURATION_IN;
+const HCUT_START = CUTS_END;
+const HCUT_END = 9.5 / DURATION_IN;
+const INSERT_START = HCUT_END;
+const INSERT_END = 10.4 / DURATION_IN;
+const LIFT_START = INSERT_END;
+const LIFT_END = 11.5 / DURATION_IN;
+const CARRY_START = 11.1 / DURATION_IN;
+const HOLD_START = 11.95 / DURATION_IN;
+const KNIFE_RESPONSE = 20;
+const HCUT_PITCH = 0.02;
+const KNIFE_SIZE = 0.52;
 const SPRINKLE_COUNT = 120;
 const SPRINKLE_FALL = 0.45;
 const LIFT_HEIGHT = 0.45;
@@ -29,7 +45,7 @@ const LIFT_LEAN = 0.07;
 const HOVER = 0.018;
 const HOVER_SPEED = 1.9;
 
-const { clamp, lerp } = THREE.MathUtils;
+const { clamp, damp, lerp } = THREE.MathUtils;
 
 function boxCorners({ min, max }) {
   return [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) =>
@@ -37,12 +53,18 @@ function boxCorners({ min, max }) {
 }
 
 export default class AnimPink {
-  constructor({ mountain, sectionId, camera }) {
+  constructor({ mountain, sectionId, camera, table }) {
     this.active = false;
     this.disposed = false;
     this.timeline = new Timeline({ durationIn: DURATION_IN, durationOut: DURATION_OUT });
     this.progress = 0;
     this.time = 0;
+    this.knifeVisibility = 0;
+    this.knifeResume = null;
+    this.spatulaBounds = new THREE.Box3();
+    this.meshBounds = new THREE.Box3();
+    this.meshToMountain = new THREE.Matrix4();
+    this.mountainInverse = new THREE.Matrix4();
     this.tilt = new THREE.Quaternion();
     this.spatulaYaw = new THREE.Quaternion();
     this.pivot = new THREE.Vector3();
@@ -53,8 +75,7 @@ export default class AnimPink {
     this.normalMatrix = new THREE.Matrix3();
     this.projectedCorner = new THREE.Vector3();
 
-    // attend la montagne et les modèles du couteau et de la spatule
-    Promise.all([mountain.ready, Knife.load(), Spatula.load()]).then(() => {
+    Promise.all([mountain.ready, table?.ready, Knife.load(), Spatula.load()]).then(() => {
       if (this.disposed) return;
       const section = mountain.getSectionGroup(sectionId);
       const bounds = mountain.getSectionBounds(sectionId);
@@ -68,6 +89,7 @@ export default class AnimPink {
 
       this.mountain = mountain;
       this.section = section;
+      this.bounds = bounds;
       this.heightAt = mountain.heightAt.bind(mountain);
       this.size = Math.min(width, depth);
       this.center = new THREE.Vector3((xMin + xMax) / 2, 0, (zMin + zMax) / 2);
@@ -75,14 +97,6 @@ export default class AnimPink {
       this.originalPosition = section.position.clone();
       this.originalQuaternion = section.quaternion.clone();
       this.inverseWorld = section.matrixWorld.clone().invert();
-      this.clipSets = mountain.getSectionMaterials(sectionId)
-        .filter((material) => material.clippingPlanes?.length)
-        .map((material) => ({
-          material,
-          original: material.clippingPlanes,
-          moving: material.clippingPlanes.map((plane) => plane.clone()),
-        }));
-
       const edges = mountain.getSectionEdges(sectionId);
       this.cuts = edges.filter(({ neighbourId }) => neighbourId !== null).map((edge) => ({
         ...edge,
@@ -119,23 +133,51 @@ export default class AnimPink {
       const bladeLength = alongX ? width : depth;
       const bladeWidth = alongX ? depth : width;
       this.travel = bladeLength + this.size * 0.08;
-      // manche de la spatule aussi épais que celui du couteau
+      this.horizontalCutLength = bladeLength;
+      this.horizontalCutWidth = bladeWidth;
+      this.horizontalCutYaw = Math.atan2(this.outward.x, this.outward.z);
+      this.horizontalCutOutside = bladeLength / 2 + this.size * 0.16;
       const handleWidth = this.knife.handleWidth * this.size * KNIFE_SIZE;
       this.spatula = new Spatula({ bladeWidth: bladeWidth * 0.96, bladeLength, handleWidth });
       this.spatula.group.position.copy(this.center);
-      this.spatula.group.position.y = SPATULA_Y;
       this.spatula.group.rotation.y = Math.atan2(-this.outward.x, -this.outward.z);
       this.spatulaYaw.copy(this.spatula.group.quaternion);
       this.tiltAxis = new THREE.Vector3(this.outward.z, 0, -this.outward.x).normalize();
       this.spatula.group.visible = false;
       mountain.group.add(this.knife.group, this.spatula.group);
 
+      const blade = new THREE.Box3().setFromObject(this.spatula.blade).applyMatrix4(parentInverse);
+      const tableBox = table && new THREE.Box3().setFromObject(table.group);
+      this.tableTop = tableBox && !tableBox.isEmpty() ? mountain.group.worldToLocal(tableBox.max).y : 0;
+      let sectionTop = 0;
+      for (let row = 0; row < TOP_SAMPLES; row++) {
+        for (let column = 0; column < TOP_SAMPLES; column++) {
+          const x = lerp(xMin, xMax, column / (TOP_SAMPLES - 1));
+          const z = lerp(zMin, zMax, row / (TOP_SAMPLES - 1));
+          sectionTop = Math.max(sectionTop, this.heightAt(x, z));
+        }
+      }
+      const bladeThickness = PLATE_THICKNESS;
+      this.cutY = Math.max(sectionTop * CUT_RATIO, this.tableTop + bladeThickness + CUT_MARGIN);
+      this.spatulaRestY = this.cutY - bladeThickness;
+      this.spatula.group.position.y = this.spatulaRestY;
+      blade.translate(new THREE.Vector3(0, this.spatulaRestY, 0));
+      this.icing = new Icing({ sectionTop, bounds, heightAt: this.heightAt });
+      this.setupCut(sectionId, parentInverse);
+
       this.sprinkles = new Sprinkles({ count: SPRINKLE_COUNT });
       this.sprinkles.mesh.visible = false;
       const scale = this.size * 0.46;
+      const sprinkleSpot = () => {
+        for (let attempt = 0; attempt < 24; attempt++) {
+          const x = lerp(xMin, xMax, lerp(0.02, 0.98, Math.random()));
+          const z = lerp(zMin, zMax, lerp(0.02, 0.98, Math.random()));
+          if (this.heightAt(x, z) > this.cutY + SPRINKLE_CLEARANCE) return [x, z];
+        }
+        return [this.center.x, this.center.z];
+      };
       this.sprinklePositions = Array.from({ length: SPRINKLE_COUNT }, () => {
-        const x = lerp(xMin, xMax, lerp(0.02, 0.98, Math.random()));
-        const z = lerp(zMin, zMax, lerp(0.02, 0.98, Math.random()));
+        const [x, z] = sprinkleSpot();
         return {
           position: this.toSectionLocal(x, this.heightAt(x, z) + 0.018 * scale, z),
           yaw: Math.random() * Math.PI * 2,
@@ -152,12 +194,18 @@ export default class AnimPink {
       this.candle.group.position.copy(this.candleRest);
       section.add(this.candle.group);
       const box = new THREE.Box3().setFromObject(section).applyMatrix4(parentInverse);
-      box.min.set(xMin, Math.min(box.min.y, 0), zMin);
+      box.min.set(xMin, this.cutY, zMin);
+      box.max.y = Math.max(box.max.y, this.cutY);
       box.max.x = xMax;
       box.max.z = zMax;
-      const blade = new THREE.Box3().setFromObject(this.spatula.blade).applyMatrix4(parentInverse);
       this.sliceCorners = [box, blade].flatMap(boxCorners);
-      this.spatulaCorners = boxCorners(new THREE.Box3().setFromObject(this.spatula.group).applyMatrix4(parentInverse));
+      this.spatulaMeshes = [];
+      this.spatula.group.traverse((object) => {
+        if (!object.isMesh) return;
+        object.geometry.computeBoundingBox();
+        this.spatulaMeshes.push(object);
+      });
+      this.spatulaCorners = boxCorners(this.measureSpatula());
       this.pivotY = (box.min.y + box.max.y) / 2;
       section.add(this.sprinkles.mesh);
     });
@@ -168,15 +216,19 @@ export default class AnimPink {
   }
 
   setActive(active) {
+    const knife = this.knife?.group;
+    if (active && !this.active && knife?.visible) {
+      this.knifeResume = { position: knife.position.clone(), quaternion: knife.quaternion.clone(), weight: 1 };
+    }
     this.active = active;
   }
 
   update(delta) {
     if (!this.section) return;
+    this.candle.update(delta);
     const moving = this.timeline.update(this.active, delta);
     if (!moving && this.timeline.value === 0) return;
     this.time += delta;
-    this.candle.update(delta); // la flamme vacille tout le temps
     if (!moving) {
       this.moveSlice();
       return;
@@ -184,14 +236,16 @@ export default class AnimPink {
 
     this.progress = this.timeline.value;
     this.decorate();
-    this.moveKnife();
-    if (this.progress > LIFT_START && !this.wallMaterial) this.addWalls();
-    if (this.progress <= LIFT_START) this.removeWalls();
+    this.moveKnife(delta);
+    if (this.progress > LIFT_START && !this.cap) this.addCut();
+    if (this.progress <= INSERT_START) this.removeCut();
     this.moveSlice();
   }
 
   decorate() {
-    const rain = segment(this.progress, 0, SPRINKLES_END);
+    const { uniforms } = this.icing;
+    uniforms.uIcing.value = easeOutQuad(segment(this.progress, ICING_START, ICING_END));
+    const rain = segment(this.progress, SPRINKLES_START, SPRINKLES_END);
     this.sprinkles.mesh.visible = rain > 0;
     if (rain > 0) {
       const height = this.size * 0.72;
@@ -225,11 +279,41 @@ export default class AnimPink {
     candle.rotation.z = 0.12 * jiggle;
   }
 
-  moveKnife() {
+  moveKnife(delta) {
     const knife = this.knife.group;
-    knife.visible = this.progress > CUTS_START && this.progress < CUTS_END && this.cuts.length > 0;
-    if (!knife.visible) return;
+    const vertical = this.progress > CUTS_START && this.progress < CUTS_END && this.cuts.length > 0;
+    const horizontal = this.progress > HCUT_START && this.progress < HCUT_END;
 
+    if (!this.active) {
+      if (!knife.visible) return;
+      const visibility = damp(this.knifeVisibility, 0, KNIFE_RESPONSE, delta);
+      knife.scale.multiplyScalar(visibility / this.knifeVisibility);
+      this.knifeVisibility = visibility;
+      knife.visible = visibility > 0.01;
+      return;
+    }
+
+    knife.visible = vertical || horizontal;
+    if (!knife.visible) {
+      this.knifeVisibility = 0;
+      this.knifeResume = null;
+      return;
+    }
+
+    this.knifeVisibility = damp(this.knifeVisibility, 1, KNIFE_RESPONSE, delta);
+    if (vertical) this.moveVerticalKnife(knife);
+    else this.moveHorizontalKnife(knife);
+    if (this.knifeResume) {
+      const resume = this.knifeResume;
+      resume.weight = damp(resume.weight, 0, KNIFE_RESPONSE, delta);
+      knife.position.lerp(resume.position, resume.weight);
+      knife.quaternion.slerp(resume.quaternion, resume.weight);
+      if (resume.weight <= 0.01) this.knifeResume = null;
+    }
+    knife.scale.multiplyScalar(this.knifeVisibility);
+  }
+
+  moveVerticalKnife(knife) {
     const sequence = (this.progress - CUTS_START) / (CUTS_END - CUTS_START) * this.cuts.length;
     const index = Math.min(Math.floor(sequence), this.cuts.length - 1);
     const { start, end } = this.cuts[index];
@@ -250,20 +334,94 @@ export default class AnimPink {
     const edgeLength = start.distanceTo(end);
     const saw = Math.sin(time * Math.PI * 16) * this.size * 0.035 * sawing;
     knife.position.lerpVectors(start, end, clamp(traverse + saw / Math.max(edgeLength, 1e-6), 0, 1));
-    knife.rotation.y = yaw;
+    knife.rotation.set(0, yaw, 0);
     if (previous && time < 0.16) {
       knife.position.lerpVectors(previous.end, start, arrival);
       const previousYaw = Math.atan2(previous.start.z - previous.end.z, previous.end.x - previous.start.x);
       const turn = Math.atan2(Math.sin(yaw - previousYaw), Math.cos(yaw - previousYaw));
       knife.rotation.y = previousYaw + arrival * turn;
     }
-    knife.position.y = lerp(this.knifeTop + this.size * 0.1 * windup, 0, depth)
+    knife.position.y = lerp(this.knifeTop + this.size * 0.1 * windup, this.cutY, depth)
       + this.size * 0.012 * Math.abs(Math.sin(time * Math.PI * 16)) * sawing;
-    // négatif = le manche part vers l'avant (sens de la coupe), le tranchant mène
     knife.rotation.z = -(0.32 * sawing + 0.18 * windup - 0.12 * withdraw * (1 - withdraw) * 4);
   }
 
-  addWalls() {
+  moveHorizontalKnife(knife) {
+    const time = segment(this.progress, HCUT_START, HCUT_END);
+    const advance = easeInOutSine(segment(time, 0, 0.41));
+    const retreat = easeInOutSine(segment(time, 0.63, 1));
+    const sweep = easeInOutSine(segment(time, 0.19, 0.8));
+    const sawing = advance * (1 - retreat);
+    const wobble = Math.sin(time * Math.PI * 16) * sawing;
+    const depth = lerp(this.horizontalCutOutside, -this.horizontalCutLength / 2, sawing) + this.size * 0.035 * wobble;
+    knife.position.copy(this.center)
+      .addScaledVector(this.outward, depth)
+      .addScaledVector(this.tiltAxis, this.horizontalCutWidth * (0.5 - sweep));
+    knife.position.y = this.cutY;
+    knife.rotation.set(-Math.PI / 2 + HCUT_PITCH, this.horizontalCutYaw + Math.PI + 0.1 * wobble, -knife.children[0].rotation.z);
+    const appear = easeOutCubic(segment(time, 0, 0.13));
+    const vanish = easeInCubic(segment(time, 0.86, 1));
+    knife.scale.copy(this.knifeScale).multiplyScalar(appear * (1 - vanish));
+  }
+
+  setupCut(sectionId, parentInverse) {
+    const { mountain } = this;
+    const topPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.cutY)
+      .applyMatrix4(mountain.group.matrixWorld);
+    const bottomPlane = topPlane.clone().negate();
+    const restByMaterial = new Map();
+    this.materialOverrides = [];
+    this.staticBottom = new THREE.Group();
+    this.staticBottom.visible = false;
+    this.staticMaterials = [];
+    for (const source of mountain.getSectionMeshes(sectionId)) {
+      source.updateWorldMatrix(true, false);
+      const rest = new THREE.Matrix4().multiplyMatrices(parentInverse, source.matrixWorld);
+      const original = source.material;
+      const sourceMaterials = [original].flat();
+      const movingMaterials = sourceMaterials.map((material) => {
+        const previousRest = restByMaterial.get(material);
+        if (previousRest?.equals(rest)) return material;
+        const moving = previousRest ? material.clone() : material;
+        restByMaterial.set(moving, rest);
+        return moving;
+      });
+      if (movingMaterials.some((material, index) => material !== sourceMaterials[index])) {
+        source.material = Array.isArray(original) ? movingMaterials : movingMaterials[0];
+        this.materialOverrides.push({ source, original, clones: movingMaterials.filter(
+          (material, index) => material !== sourceMaterials[index],
+        ) });
+      }
+      const materials = sourceMaterials.map((material) => {
+        const clone = material.clone();
+        clone.clippingPlanes = [...(material.clippingPlanes ?? []), bottomPlane];
+        clone.clipShadows = true;
+        this.icing.patch(clone, rest);
+        this.staticMaterials.push(clone);
+        return clone;
+      });
+      const mesh = new THREE.Mesh(source.geometry, Array.isArray(original) ? materials : materials[0]);
+      mesh.applyMatrix4(rest);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      this.staticBottom.add(mesh);
+    }
+    this.clipSets = [...restByMaterial].map(([material, rest]) => {
+      this.icing.patch(material, rest);
+      const original = material.clippingPlanes;
+      const cut = [...(original ?? []), topPlane];
+      return { material, original, cut, moving: cut.map((plane) => plane.clone()) };
+    });
+    mountain.group.add(this.staticBottom);
+  }
+
+  addCut() {
+    this.staticBottom.visible = true;
+    this.cap = new CakeCap(this.bounds, this.heightAt, this.cutY, CAP_STEPS);
+    this.mountain.group.add(this.cap.top, this.cap.underside);
+    this.section.attach(this.cap.underside);
+    for (const { material, cut } of this.clipSets) material.clippingPlanes = cut;
+
     this.wallMaterial = createCakeSideMaterial();
     for (const { from, to, normal, neighbourId } of this.cuts) {
       const neighbour = this.mountain.getSectionGroup(neighbourId);
@@ -274,7 +432,9 @@ export default class AnimPink {
           from,
           to,
           normal: direction,
-          topBand: 0.12,
+          samples: CAP_STEPS,
+          bottom: this.cutY,
+          topBand: TOP_BAND,
           material: this.wallMaterial,
         });
         this.mountain.group.add(wall.mesh);
@@ -284,8 +444,12 @@ export default class AnimPink {
     }
   }
 
-  removeWalls() {
-    if (!this.wallMaterial) return;
+  removeCut() {
+    if (!this.cap) return;
+    this.staticBottom.visible = false;
+    for (const { material, original } of this.clipSets) material.clippingPlanes = original;
+    this.cap.dispose();
+    this.cap = null;
     for (const wall of this.walls) wall.dispose();
     this.wallMaterial[0].userData.dispose();
     this.wallMaterial = null;
@@ -319,6 +483,18 @@ export default class AnimPink {
     return Math.max(0, carry);
   }
 
+  measureSpatula() {
+    this.spatula.group.updateWorldMatrix(true, true);
+    this.mountainInverse.copy(this.mountain.group.matrixWorld).invert();
+    this.spatulaBounds.makeEmpty();
+    for (const mesh of this.spatulaMeshes) {
+      this.meshToMountain.multiplyMatrices(this.mountainInverse, mesh.matrixWorld);
+      this.meshBounds.copy(mesh.geometry.boundingBox).applyMatrix4(this.meshToMountain);
+      this.spatulaBounds.union(this.meshBounds);
+    }
+    return this.spatulaBounds;
+  }
+
   moveSlice() {
     const { camera, projectedCorner } = this;
     camera.updateWorldMatrix(true, false);
@@ -327,7 +503,7 @@ export default class AnimPink {
       .sub(projectedCorner.setFromMatrixPosition(world).project(camera));
     const raise = segment(this.progress, LIFT_START, LIFT_END);
     const carryWindow = segment(this.progress, CARRY_START, 1);
-    const hold = easeInOutSine(segment(this.progress, 0.94, 1));
+    const hold = easeInOutSine(segment(this.progress, HOLD_START, 1));
     const hover = this.size * HOVER * Math.sin(this.time * HOVER_SPEED) * hold;
     const lift = (easeInOutCubic(raise) + 0.35 * bump(raise) ** 2 * raise) * this.size * LIFT_HEIGHT + hover;
     const carryPhase = easeInOutCubic(carryWindow);
@@ -346,16 +522,22 @@ export default class AnimPink {
     spatula.visible = this.progress > INSERT_START;
     const approach = spatula.visible && insert * this.offscreenEntry(world, offset);
     spatula.position.copy(this.center).addScaledVector(this.outward, carry + approach);
-    spatula.position.y = lift + SPATULA_Y;
+    spatula.position.y = this.spatulaRestY + lift;
     spatula.position.sub(this.pivot).applyQuaternion(this.tilt).add(this.pivot);
     spatula.quaternion.multiplyQuaternions(this.tilt, this.spatulaYaw);
+
+    const clearance = spatula.visible ? Math.max(0, this.tableTop + CUT_MARGIN - this.measureSpatula().min.y) : 0;
+    spatula.position.y += clearance;
+    this.offset.y += clearance;
 
     const { section } = this;
     if (raise === 0 && carryWindow === 0) {
       section.position.copy(this.originalPosition);
       section.quaternion.copy(this.originalQuaternion);
       section.updateWorldMatrix(true, false);
-      for (const { material, original } of this.clipSets) material.clippingPlanes = original;
+      if (this.cap) {
+        for (const { material, cut } of this.clipSets) material.clippingPlanes = cut;
+      }
       return;
     }
     this.relative.set(this.center.x, this.pivotY, this.center.z);
@@ -365,8 +547,8 @@ export default class AnimPink {
     section.updateWorldMatrix(true, false);
     this.worldDelta.multiplyMatrices(section.matrixWorld, this.inverseWorld);
     this.normalMatrix.getNormalMatrix(this.worldDelta);
-    for (const { material, original, moving } of this.clipSets) {
-      moving.forEach((plane, index) => plane.copy(original[index]).applyMatrix4(this.worldDelta, this.normalMatrix));
+    for (const { material, cut, moving } of this.clipSets) {
+      moving.forEach((plane, index) => plane.copy(cut[index]).applyMatrix4(this.worldDelta, this.normalMatrix));
       material.clippingPlanes = moving;
     }
   }
@@ -377,7 +559,15 @@ export default class AnimPink {
     this.progress = 0;
     this.timeline.value = 0;
     this.moveSlice();
-    this.removeWalls();
+    this.removeCut();
+    this.icing.dispose();
+    for (const { source, original, clones } of this.materialOverrides) {
+      source.material = original;
+      for (const clone of clones) clone.dispose();
+    }
+    this.materialOverrides.length = 0;
+    this.staticBottom.removeFromParent();
+    for (const material of this.staticMaterials) material.dispose();
     this.knife.dispose();
     this.spatula.dispose();
     this.candle.dispose();

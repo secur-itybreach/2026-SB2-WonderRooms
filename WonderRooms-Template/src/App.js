@@ -34,7 +34,7 @@ export default class App {
     const tableDebug = config.debugTable ? new TableDebug({ table, mountain, stage, scene }) : null;
     const gobo = new SectionGobo({ mountain });
     scene.add(gobo.group);
-    stations.createAnims({ mountain, theme });
+    stations.createAnims({ mountain, theme, table });
     const sync = new Sync(stations.items, config);
 
     stage.start((delta) => {

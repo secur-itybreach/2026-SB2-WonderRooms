@@ -9,7 +9,7 @@ export default class TerrainWall {
       const t = index / steps;
       const x = from.x + (to.x - from.x) * t;
       const z = from.z + (to.z - from.z) * t;
-      tops.push({ x, z, y: heightAt(x, z), t });
+      tops.push({ x, z, y: Math.max(heightAt(x, z), bottom), t });
     }
     const maxHeight = Math.max(...tops.map((point) => point.y), bottom + 1e-6);
 
@@ -30,8 +30,8 @@ export default class TerrainWall {
     const columns = tops.map((point) => {
       const middle = band > 0 ? Math.max(bottom, point.y - band) : point.y;
       const column = {
-        bodyBottom: pushVertex(point.x, bottom, point.z, point.t, bottom / maxHeight),
-        bodyTop: pushVertex(point.x, middle, point.z, point.t, middle / maxHeight),
+        bodyBottom: pushVertex(point.x, bottom, point.z, point.t, 0),
+        bodyTop: pushVertex(point.x, middle, point.z, point.t, (middle - bottom) / (maxHeight - bottom)),
       };
       if (band > 0) {
         const span = Math.max(point.y - middle, 1e-6);

@@ -4,10 +4,9 @@ const SPONGE = "#f3dca4";
 const SPONGE_DARK = "#e2c587";
 const FILLING = "#f76fae";
 
-function drawBands(canvas) {
+export function drawCakeCrumb(canvas) {
   const context = canvas.getContext("2d");
   const { width, height } = canvas;
-  const rowOf = (v) => (1 - v) * height;
 
   context.fillStyle = SPONGE;
   context.fillRect(0, 0, width, height);
@@ -24,7 +23,13 @@ function drawBands(canvas) {
     context.fillRect(random() * width, random() * height, size, size);
   }
   context.globalAlpha = 1;
+}
 
+function drawBands(canvas) {
+  drawCakeCrumb(canvas);
+  const context = canvas.getContext("2d");
+  const { width, height } = canvas;
+  const rowOf = (v) => (1 - v) * height;
   for (const [v, thickness] of [
     [0.2, 0.022],
     [0.4, 0.026],
