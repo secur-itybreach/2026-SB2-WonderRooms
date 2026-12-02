@@ -4,14 +4,20 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 export default class FallingParking {
   constructor({
     file,
-    width = 1.4,
+    width = 1.4, // taille du plus grand côté (ignorée si "fit" est donné)
+    fit = null, // { x, z } : le modèle est agrandi au maximum pour tenir dans ce rectangle
+    tiles = 1, // nombre de copies du modèle posées côte à côte (sur l'axe x)
     dropHeight = 18,
     gravity = 30,
     liftAcceleration = 10,
+    bounce = 0, // rebond à l'impact : 0 = aucun, 0.3 = petit rebond (part de la vitesse gardée)
+    modelYaw = 0, // tourne le modèle sur lui-même (ex. pour mettre une façade face à la caméra)
+    onLoad = null, // fonction appelée avec le modèle chargé (ex. pour changer ses matériaux)
   }) {
     this.dropHeight = dropHeight;
     this.gravity = gravity;
     this.liftAcceleration = liftAcceleration;
+    this.bounce = bounce;
 
     this.group = new THREE.Group();
     this.group.visible = false;
@@ -27,15 +33,30 @@ export default class FallingParking {
     this.tilt = new THREE.Vector2();
     this.halfX = width / 2;
     this.halfZ = width / 2;
+    this.height = 0;
+    this.tiles = tiles;
     this.loaded = false;
 
-    new GLTFLoader().load(file, (gltf) => {
+    this.ready = new GLTFLoader().loadAsync(file).then((gltf) => {
       if (this.disposed) return;
-      const model = gltf.scene;
+      const single = gltf.scene;
+      single.rotation.y = modelYaw;
+      onLoad?.(single);
+
+      // copies côte à côte
+      const model = new THREE.Group();
+      const tileBox = new THREE.Box3().setFromObject(single);
+      const tileWidth = tileBox.max.x - tileBox.min.x;
+      for (let index = 0; index < tiles; index++) {
+        const copy = index === 0 ? single : single.clone();
+        copy.position.x += index * tileWidth;
+        model.add(copy);
+      }
+
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
       const center = box.getCenter(new THREE.Vector3());
-      const scale = width / Math.max(size.x, size.z);
+      const scale = fit ? Math.min(fit.x / size.x, fit.z / size.z) : width / Math.max(size.x, size.z);
       model.scale.setScalar(scale);
       model.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
       model.traverse((child) => {
@@ -45,6 +66,7 @@ export default class FallingParking {
       });
       this.halfX = (size.x * scale) / 2;
       this.halfZ = (size.z * scale) / 2;
+      this.height = size.y * scale;
       this.body.add(model);
       this.loaded = true;
     });
@@ -63,6 +85,7 @@ export default class FallingParking {
     this.state = "falling";
     this.velocity = 0;
     this.squashAmount = 0;
+    this.impacted = false;
     this.group.position.set(spot.x, spot.contact + this.dropHeight, spot.z);
     this.group.rotation.set(0, spot.yaw, 0);
     this.tilt.set(THREE.MathUtils.randFloatSpread(0.35), THREE.MathUtils.randFloatSpread(0.35));
@@ -89,12 +112,18 @@ export default class FallingParking {
       this.body.rotation.set(this.tilt.x * k, 0, this.tilt.y * k);
       if (y <= spot.contact) {
         y = spot.contact;
-        this.state = "pressing";
-        this.timer = 0;
         this.squashAmount = THREE.MathUtils.clamp((-this.velocity / this.gravity) * 0.2, 0.05, 0.2);
         this.squashTime = 0;
-        this.velocity = 0;
-        event = "impact";
+        if (!this.impacted) event = "impact"; // poussière seulement au premier contact
+        this.impacted = true;
+        const rebound = -this.velocity * this.bounce;
+        if (rebound > 0.3) {
+          this.velocity = rebound; // petit rebond, puis il retombe
+        } else {
+          this.state = "pressing";
+          this.timer = 0;
+          this.velocity = 0;
+        }
       }
     } else if (this.state === "pressing") {
       this.timer += delta;

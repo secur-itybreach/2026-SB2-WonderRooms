@@ -5,7 +5,6 @@ import Ufo from "./red/Ufo.js";
 import BlackHole from "./black/BlackHole.js";
 import Knife from "./pink/Knife.js";
 import Cherry from "./pink/Cherry.js";
-import Monster from "./orange/Monster.js";
 import TerrainWall from "./shared/TerrainWall.js";
 import TerrainShards from "./black/TerrainShards.js";
 import { createCakeSideMaterial } from "./pink/CakeSideMaterial.js";
@@ -44,17 +43,10 @@ ground.position.z = -2.5;
 ground.receiveShadow = true;
 scene.add(ground);
 
-const lookMarker = new THREE.Mesh(
-  new THREE.SphereGeometry(0.06, 12, 8),
-  new THREE.MeshStandardMaterial({ color: 0x00ffff, emissive: 0x00ffff }),
-);
-scene.add(lookMarker);
-
 const state = {
   animate: true,
   ufo: { beam: 1, beamLength: 1.4, lights: 0 },
   blackHole: { size: 1, spin: 0 },
-  monster: { reveal: 1, spread: 0, lookX: 0, lookZ: 3, wobble: 0 },
   shards: { count: 24, seed: 1, resolution: 6, explode: 0, showTerrain: false },
   spatula: { width: 1.6, length: 2.2 },
   sprinkles: { count: 160, seed: 1 },
@@ -194,7 +186,6 @@ function applyExtras() {
   applyShards();
 }
 
-const MONSTER_X = 5.5;
 let models = null;
 
 function build() {
@@ -205,13 +196,11 @@ function build() {
     blackHole: new BlackHole(),
     knife: new Knife(),
     cherry: new Cherry(),
-    monster: new Monster(),
   };
   models.ufo.group.position.set(-9, 1.6, 0);
   models.blackHole.group.position.set(-6, 1, 0);
   models.knife.group.position.set(-3, 0.1, 0);
   models.cherry.group.position.set(-0.8, 0, 0);
-  models.monster.group.position.set(MONSTER_X, 0, 0);
   for (const model of Object.values(models)) scene.add(model.group);
   apply();
 }
@@ -224,18 +213,13 @@ function destroy() {
 }
 
 function apply() {
-  lookMarker.position.set(MONSTER_X + state.monster.lookX, 0.06, state.monster.lookZ);
   if (!models) return;
-  const { ufo, blackHole, monster } = models;
+  const { ufo, blackHole } = models;
   ufo.setBeam(state.ufo.beam);
   ufo.setBeamLength(state.ufo.beamLength);
   ufo.setLights(state.ufo.lights);
   blackHole.setSize(state.blackHole.size);
   blackHole.setSpin(state.blackHole.spin);
-  monster.setReveal(state.monster.reveal);
-  monster.setSpread(state.monster.spread);
-  monster.lookAt(state.monster.lookX, state.monster.lookZ);
-  monster.setWobble(state.monster.wobble);
 }
 
 const gui = new GUI({ title: "Anim models" });
@@ -251,13 +235,6 @@ ufoFolder.add(state.ufo, "lights", 0, Math.PI * 2, 0.01).onChange(apply).listen(
 const blackFolder = gui.addFolder("black / BlackHole");
 blackFolder.add(state.blackHole, "size", 0, 1, 0.01).onChange(apply);
 blackFolder.add(state.blackHole, "spin", 0, Math.PI * 2, 0.01).onChange(apply).listen();
-
-const monsterFolder = gui.addFolder("orange / Monster");
-monsterFolder.add(state.monster, "reveal", 0, 1, 0.01).onChange(apply);
-monsterFolder.add(state.monster, "spread", 0, 1, 0.01).onChange(apply);
-monsterFolder.add(state.monster, "lookX", -4, 4, 0.01).onChange(apply);
-monsterFolder.add(state.monster, "lookZ", -4, 4, 0.01).onChange(apply);
-monsterFolder.add(state.monster, "wobble", 0, 20, 0.01).onChange(apply).listen();
 
 const shardsFolder = gui.addFolder("black / TerrainShards");
 shardsFolder.add(state.shards, "count", 1, 80, 1).onFinishChange(buildShards);
@@ -290,10 +267,8 @@ renderer.setAnimationLoop((time) => {
   if (state.animate && models) {
     state.ufo.lights = (state.ufo.lights + delta * 4) % (Math.PI * 2);
     state.blackHole.spin = (state.blackHole.spin + delta * 1.5) % (Math.PI * 2);
-    state.monster.wobble = (state.monster.wobble + delta) % 20;
     models.ufo.setLights(state.ufo.lights);
     models.blackHole.setSpin(state.blackHole.spin);
-    models.monster.setWobble(state.monster.wobble);
   }
   controls.update();
   renderer.render(scene, camera);

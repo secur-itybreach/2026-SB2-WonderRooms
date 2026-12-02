@@ -24,34 +24,39 @@ export default class DustBurst {
     this.color = new THREE.Color();
   }
 
-  burst(slab, y) {
+  // dry = true : débris d'herbe morte (brun-jaune) au lieu de verts
+  // amount : 1 = poussière normale, 0.2 = petite poussière (ex. pour une voiture)
+  burst(slab, y, dry = false, amount = 1) {
     const { randFloat } = THREE.MathUtils;
-    const palette = ["#3f7d3a", "#5aa04a", "#7cb84f", "#6e4b30", "#8a6a45"];
+    const palette = dry
+      ? ["#7a6630", "#a88f4a", "#c4a85c", "#6e4b30", "#8a6a45"]
+      : ["#3f7d3a", "#5aa04a", "#7cb84f", "#6e4b30", "#8a6a45"];
 
-    for (let i = 0; i < this.dust.instanceMatrix.count; i++) {
+    const scale = 0.4 + 0.6 * amount; // plus petite poussière = particules plus petites et moins loin
+    for (let i = 0; i < Math.round(this.dust.instanceMatrix.count * amount); i++) {
       const edge = edgePoint(slab);
-      const speed = randFloat(0.6, 2.2);
+      const speed = randFloat(0.6, 2.2) * scale;
       this.puffs.push({
         position: new THREE.Vector3(edge.x, Math.max(this.heightAt(edge.x, edge.z) ?? y, y) + 0.02, edge.z),
-        velocity: new THREE.Vector3(edge.nx * speed, randFloat(0.2, 1.1), edge.nz * speed),
+        velocity: new THREE.Vector3(edge.nx * speed, randFloat(0.2, 1.1) * scale, edge.nz * speed),
         age: 0,
         life: randFloat(1.2, 2.4),
-        size: randFloat(0.022, 0.055),
+        size: randFloat(0.022, 0.055) * scale,
       });
     }
 
-    for (let i = 0; i < this.debris.instanceMatrix.count; i++) {
+    for (let i = 0; i < Math.round(this.debris.instanceMatrix.count * amount); i++) {
       const edge = edgePoint(slab);
-      const speed = randFloat(0.8, 2.6);
+      const speed = randFloat(0.8, 2.6) * scale;
       this.pieces.push({
         position: new THREE.Vector3(edge.x, Math.max(this.heightAt(edge.x, edge.z) ?? y, y) + 0.03, edge.z),
-        velocity: new THREE.Vector3(edge.nx * speed, randFloat(1.2, 3.2), edge.nz * speed),
+        velocity: new THREE.Vector3(edge.nx * speed, randFloat(1.2, 3.2) * scale, edge.nz * speed),
         quaternion: new THREE.Quaternion().random(),
         axis: new THREE.Vector3().randomDirection(),
         spin: randFloat(6, 16),
         age: 0,
         life: randFloat(2, 3.2),
-        size: randFloat(0.012, 0.026),
+        size: randFloat(0.012, 0.026) * scale,
         color: palette[Math.floor(Math.random() * palette.length)],
         landed: false,
       });

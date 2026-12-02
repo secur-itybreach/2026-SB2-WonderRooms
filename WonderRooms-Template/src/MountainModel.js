@@ -44,6 +44,8 @@ export default class MountainModel {
 
       model.updateMatrixWorld(true);
       this.group.updateMatrixWorld(true);
+      // GLB file coordinates → this.group local coordinates.
+      this.sourceMatrix = model.matrixWorld.clone();
 
       const meshes = [];
       model.traverse((child) => {

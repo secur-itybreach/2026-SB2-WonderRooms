@@ -1,6 +1,13 @@
 import * as THREE from "three";
 import Ufo from "./Ufo.js";
-import { Timeline, bump, easeInOutSine, easeOutBack, easeOutCubic, segment } from "../shared/Motion.js";
+import {
+  Timeline,
+  bump,
+  easeInOutSine,
+  easeOutBack,
+  easeOutCubic,
+  segment,
+} from "../shared/Motion.js";
 
 const UFO_COUNT = 3;
 const DURATION_IN = 5;
@@ -42,7 +49,10 @@ export default class AnimRed {
     this.mountain = mountain;
     this.active = false;
     this.disposed = false;
-    this.timeline = new Timeline({ durationIn: DURATION_IN, durationOut: DURATION_OUT });
+    this.timeline = new Timeline({
+      durationIn: DURATION_IN,
+      durationOut: DURATION_OUT,
+    });
     this.time = 0;
     this.orbit = 0;
     this.ufos = [];
@@ -78,7 +88,10 @@ export default class AnimRed {
         { distance: this.centerZ - terrain.zMin, x: 0, z: -1 },
         { distance: terrain.zMax - this.centerZ, x: 0, z: 1 },
       ].sort((a, b) => a.distance - b.distance)[0];
-      this.entryDistance = this.entryOffset.distance + Math.max(this.radiusX, this.radiusZ) + this.ufoScale;
+      this.entryDistance =
+        this.entryOffset.distance +
+        Math.max(this.radiusX, this.radiusZ) +
+        this.ufoScale;
 
       const origin = mountain.group.getWorldPosition(new THREE.Vector3());
       this.scan.redScanMin.value = bounds.xMin + origin.x;
@@ -87,17 +100,24 @@ export default class AnimRed {
         this.restoreMaterials.push(applyContours(material, this.scan));
       }
 
-      this.ringGeometry = new THREE.RingGeometry(0.9, 1, 48, 1).rotateX(-Math.PI / 2);
+      this.ringGeometry = new THREE.RingGeometry(0.9, 1, 48, 1).rotateX(
+        -Math.PI / 2,
+      );
       this.ringBase = this.ringGeometry.attributes.position.array.slice();
       for (let index = 0; index < UFO_COUNT; index++) {
-        const ufo = new Ufo();
+        const ufo = new Ufo({ beamColor: 0xcf0000 });
         ufo.beamMaterial.blending = THREE.NormalBlending;
         ufo.beamMaterial.emissiveIntensity = BEAM_EMISSIVE_INTENSITY;
         ufo.beamMaterial.toneMapped = false;
         ufo.group.scale.setScalar(this.ufoScale);
         ufo.group.visible = false;
         mountain.group.add(ufo.group);
-        this.ufos.push({ ufo, bank: new THREE.Vector2(), previous: new THREE.Vector3(), placed: false });
+        this.ufos.push({
+          ufo,
+          bank: new THREE.Vector2(),
+          previous: new THREE.Vector3(),
+          placed: false,
+        });
 
         for (let ring = 0; ring < RING_COUNT; ring++) {
           const geometry = this.ringGeometry.clone();
@@ -134,7 +154,11 @@ export default class AnimRed {
     this.time += delta;
     const sweep = easeInOutSine(segment(progress, SWEEP_START, 1));
     this.scan.redScanStrength.value = sweep;
-    this.scan.redScanSweep.value = lerp(-SWEEP_FEATHER, 1 + SWEEP_FEATHER, sweep);
+    this.scan.redScanSweep.value = lerp(
+      -SWEEP_FEATHER,
+      1 + SWEEP_FEATHER,
+      sweep,
+    );
     this.scan.redScanFront.value = bump(sweep);
     this.scan.redScanTime.value = this.time;
 
@@ -145,34 +169,57 @@ export default class AnimRed {
 
     this.ufos.forEach((entry, index) => {
       const { ufo, bank, previous } = entry;
-      const phase = index * Math.PI * 2 / UFO_COUNT;
+      const phase = (index * Math.PI * 2) / UFO_COUNT;
       const start = index * ARRIVAL_STAGGER;
-      const arrival = segment(progress, start, ARRIVAL_END - (UFO_COUNT - 1 - index) * 0.02 + start * 0.3);
+      const arrival = segment(
+        progress,
+        start,
+        ARRIVAL_END - (UFO_COUNT - 1 - index) * 0.02 + start * 0.3,
+      );
       const approach = easeOutBack(arrival, 0.9);
       const descent = easeOutCubic(arrival);
       const travel = (1 - approach) * this.entryDistance;
       const angle = this.orbit + phase;
       const x = this.centerX + Math.cos(angle) * this.radiusX + entryX * travel;
       const z = this.centerZ + Math.sin(angle) * this.radiusZ + entryZ * travel;
-      const hover = Math.sin(this.time * BOB_SPEED + phase) * BOB_HEIGHT * descent;
-      const y = this.altitude + (1 - descent) * this.ufoScale * DESCENT_RATIO + hover;
+      const hover =
+        Math.sin(this.time * BOB_SPEED + phase) * BOB_HEIGHT * descent;
+      const y =
+        this.altitude + (1 - descent) * this.ufoScale * DESCENT_RATIO + hover;
 
       const group = ufo.group;
       group.visible = progress > 0 && arrival > 0;
       group.position.set(x, y, z);
-      group.scale.setScalar(this.ufoScale * Math.max(easeOutBack(segment(arrival, 0, 0.3), 2.2), 0.001));
+      group.scale.setScalar(
+        this.ufoScale *
+          Math.max(easeOutBack(segment(arrival, 0, 0.3), 2.2), 0.001),
+      );
       if (entry.placed && delta > 0) {
         const vx = (x - previous.x) / delta;
         const vz = (z - previous.z) / delta;
-        bank.x = damp(bank.x, clamp(vz * BANK, -BANK_LIMIT, BANK_LIMIT), BANK_RESPONSE, delta);
-        bank.y = damp(bank.y, clamp(-vx * BANK, -BANK_LIMIT, BANK_LIMIT), BANK_RESPONSE, delta);
+        bank.x = damp(
+          bank.x,
+          clamp(vz * BANK, -BANK_LIMIT, BANK_LIMIT),
+          BANK_RESPONSE,
+          delta,
+        );
+        bank.y = damp(
+          bank.y,
+          clamp(-vx * BANK, -BANK_LIMIT, BANK_LIMIT),
+          BANK_RESPONSE,
+          delta,
+        );
       }
       previous.set(x, y, z);
       entry.placed = group.visible;
       if (!group.visible) bank.set(0, 0);
       group.rotation.set(bank.x, 0, bank.y);
 
-      const beamWindow = segment(progress, BEAM_START + index * BEAM_STAGGER, BEAM_END + index * BEAM_STAGGER);
+      const beamWindow = segment(
+        progress,
+        BEAM_START + index * BEAM_STAGGER,
+        BEAM_END + index * BEAM_STAGGER,
+      );
       const flicker = 0.45 + 0.55 * Math.cos(beamWindow * Math.PI * 5) ** 2;
       const beam = easeOutCubic(beamWindow) * (beamWindow < 1 ? flicker : 1);
       ufo.setBeam(beam);
@@ -183,7 +230,10 @@ export default class AnimRed {
       entry.ground = this.mountain.heightAt(x, z);
       entry.beamLength = 0;
       if (beam > 0) {
-        entry.beamLength = Math.max(MIN_BEAM_LENGTH, (y - entry.ground) / this.ufoScale - EMITTER_OFFSET);
+        entry.beamLength = Math.max(
+          MIN_BEAM_LENGTH,
+          (y - entry.ground) / this.ufoScale - EMITTER_OFFSET,
+        );
         ufo.setBeamLength(entry.beamLength);
         const breathe = 1 + 0.07 * Math.sin(this.time * 6.5 + phase);
         ufo.beam.scale.x *= breathe;
@@ -211,7 +261,10 @@ export default class AnimRed {
       for (let index = 0; index < position.count; index++) {
         const px = base[index * 3];
         const pz = base[index * 3 + 2];
-        position.setY(index, this.mountain.heightAt(x + px * radius, z + pz * radius) + RING_LIFT);
+        position.setY(
+          index,
+          this.mountain.heightAt(x + px * radius, z + pz * radius) + RING_LIFT,
+        );
       }
       position.needsUpdate = true;
       mesh.geometry.computeBoundingSphere();
@@ -251,8 +304,14 @@ function sectionPeak(mountain, { xMin, xMax, zMin, zMax }) {
 function applyContours(material, uniforms) {
   const previousCompile = material.onBeforeCompile;
   const previousCacheKey = material.customProgramCacheKey();
-  const compileDescriptor = Object.getOwnPropertyDescriptor(material, "onBeforeCompile");
-  const cacheKeyDescriptor = Object.getOwnPropertyDescriptor(material, "customProgramCacheKey");
+  const compileDescriptor = Object.getOwnPropertyDescriptor(
+    material,
+    "onBeforeCompile",
+  );
+  const cacheKeyDescriptor = Object.getOwnPropertyDescriptor(
+    material,
+    "customProgramCacheKey",
+  );
 
   material.onBeforeCompile = function (shader, renderer) {
     previousCompile.call(this, shader, renderer);
@@ -283,7 +342,7 @@ function applyContours(material, uniforms) {
          float distanceToLine = abs(fract(level + 0.5) - 0.5);
          float edge = min(fwidth(level), ${CONTOUR_HALF_WIDTH});
          float line = 1.0 - smoothstep(${CONTOUR_HALF_WIDTH}, ${CONTOUR_HALF_WIDTH} + edge + 0.001, distanceToLine);
-         vec3 glow = mix(vec3(1.0, 0.04, 0.06), vec3(0.08, 1.0, 0.20), mod(floor(level + 0.5), 2.0));
+         vec3 glow = vec3(0.08, 1.0, 0.20); // couleur des lignes (rouge, vert, bleu de 0 à 1)
          float halo = 1.0 - smoothstep(0.0, ${CONTOUR_GLOW_WIDTH}, distanceToLine);
          float pulse = 0.8 + 0.2 * sin(floor(level + 0.5) * 1.3 - redScanTime * 3.0);
          float scanAmount = reveal * redScanStrength * upward;
@@ -295,13 +354,20 @@ function applyContours(material, uniforms) {
       )}
     `;
   };
-  material.customProgramCacheKey = () => `${previousCacheKey}|red-topographic-scan`;
+  material.customProgramCacheKey = () =>
+    `${previousCacheKey}|red-topographic-scan`;
   material.needsUpdate = true;
 
   return () => {
-    if (compileDescriptor) Object.defineProperty(material, "onBeforeCompile", compileDescriptor);
+    if (compileDescriptor)
+      Object.defineProperty(material, "onBeforeCompile", compileDescriptor);
     else delete material.onBeforeCompile;
-    if (cacheKeyDescriptor) Object.defineProperty(material, "customProgramCacheKey", cacheKeyDescriptor);
+    if (cacheKeyDescriptor)
+      Object.defineProperty(
+        material,
+        "customProgramCacheKey",
+        cacheKeyDescriptor,
+      );
     else delete material.customProgramCacheKey;
     material.needsUpdate = true;
   };

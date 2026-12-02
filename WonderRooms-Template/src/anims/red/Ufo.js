@@ -1,4 +1,93 @@
 import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+
+// --- RÉGLAGES DU MODÈLE ---
+const MODEL_URL = new URL("./asset/ovni.glb", import.meta.url).href;
+const MODEL_DIAMETER = 0.6; // même largeur que l'ancien OVNI dessiné en code
+const MODEL_BOTTOM = -0.08; // le dessous du modèle touche le départ du rayon
+// noms des objets dans Blender (Three.js enlève les points : "ovni_light_back.002" → "ovni_light_back002")
+const RIM_LIGHTS = THREE.PropertyBinding.sanitizeNodeName("ovni_light_back.002"); // les 13 cercles du bord
+const WINDOW_LIGHTS = THREE.PropertyBinding.sanitizeNodeName("ovni_light_back.003"); // les 8 hublots du dôme
+const LIGHT_OFF = 0.25; // couleur des cercles éteints : 0 = noirs, 1 = couleur du modèle
+const LIGHT_GAP = THREE.MathUtils.degToRad(5); // écart d'angle qui sépare deux cercles
+
+// le modèle n'est chargé qu'une fois, même avec plusieurs OVNIs
+let modelPromise;
+function loadModel() {
+  modelPromise ??= new GLTFLoader().loadAsync(MODEL_URL).then((gltf) => {
+    prepareRimLights(gltf.scene.getObjectByName(RIM_LIGHTS)?.geometry);
+    return gltf.scene;
+  });
+  return modelPromise;
+}
+
+// Donne à chaque sommet l'angle du cercle auquel il appartient,
+// pour qu'un cercle s'allume d'un bloc au lieu d'être coupé par la vague.
+function prepareRimLights(geometry) {
+  if (!geometry || geometry.attributes.lightAngle) return;
+  geometry.computeBoundingBox();
+  const center = geometry.boundingBox.getCenter(new THREE.Vector3());
+  const position = geometry.attributes.position;
+  const angles = [];
+  for (let index = 0; index < position.count; index++) {
+    angles.push(Math.atan2(position.getZ(index) - center.z, position.getX(index) - center.x));
+  }
+
+  // range les sommets par angle et coupe là où il y a un trou entre deux cercles
+  const order = angles.map((angle, index) => index).sort((a, b) => angles[a] - angles[b]);
+  const list = [[order[0]]];
+  for (let index = 1; index < order.length; index++) {
+    if (angles[order[index]] - angles[order[index - 1]] > LIGHT_GAP) list.push([]);
+    list[list.length - 1].push(order[index]);
+  }
+  // le premier et le dernier groupe peuvent être le même cercle, coupé à -180° / 180°
+  const first = list[0];
+  const last = list[list.length - 1];
+  if (list.length > 1 && angles[first[0]] + Math.PI * 2 - angles[last[last.length - 1]] < LIGHT_GAP) {
+    first.push(...list.pop());
+  }
+
+  const lightAngle = new Float32Array(position.count);
+  for (const vertices of list) {
+    let x = 0;
+    let z = 0;
+    for (const vertex of vertices) {
+      x += Math.cos(angles[vertex]);
+      z += Math.sin(angles[vertex]);
+    }
+    const angle = Math.atan2(z, x);
+    for (const vertex of vertices) lightAngle[vertex] = angle;
+  }
+  geometry.setAttribute("lightAngle", new THREE.BufferAttribute(lightAngle, 1));
+}
+
+// Matériau des cercles du bord : chaque cercle brille selon une vague qui tourne,
+// comme les lumières de l'ancien OVNI.
+function rimLightMaterial(source, color) {
+  const material = source.clone();
+  material.color.multiplyScalar(LIGHT_OFF);
+  material.emissive.set(color);
+  material.emissiveIntensity = 1;
+  material.userData.phase = { value: 0 };
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.lightPhase = material.userData.phase;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nattribute float lightAngle;\nuniform float lightPhase;\nvarying float vLightPower;",
+      )
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+        float wave = 0.5 + 0.5 * cos(lightPhase - lightAngle);
+        vLightPower = 0.05 + 2.95 * pow(wave, 4.0);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vLightPower;")
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vLightPower;");
+  };
+  return material;
+}
 
 function verticalFadeTexture() {
   const canvas = document.createElement("canvas");
@@ -27,57 +116,21 @@ function disposeObject(root) {
 }
 
 export default class Ufo {
-  constructor({ beamColor = 0x7dff9a, lightColor = 0xff3344, lightCount = 10 } = {}) {
+  constructor({ beamColor = 0x7dff9a, lightColor = 0xffffff } = {}) {
     this.group = new THREE.Group();
     this.group.name = "Ufo";
+    this.lightColor = lightColor;
+    this.lightPhase = 0;
 
-    const profile = [
-      [0, -0.07],
-      [0.1, -0.075],
-      [0.2, -0.05],
-      [0.29, -0.012],
-      [0.3, 0],
-      [0.29, 0.012],
-      [0.2, 0.035],
-      [0.1, 0.05],
-      [0, 0.05],
-    ].map(([x, y]) => new THREE.Vector2(x, y));
-    const hull = new THREE.Mesh(
-      new THREE.LatheGeometry(profile, 32),
-      new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.8, roughness: 0.3, flatShading: true }),
-    );
+    // --- MODÈLE ovni.glb (arrive quand il est chargé) ---
+    this.model = new THREE.Group();
+    this.group.add(this.model);
+    loadModel().then((scene) => {
+      if (this.disposed) return;
+      this.addModel(scene.clone());
+    });
 
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.11, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2),
-      new THREE.MeshStandardMaterial({
-        color: 0x99ddff,
-        emissive: 0x113344,
-        metalness: 0.1,
-        roughness: 0.05,
-        transparent: true,
-        opacity: 0.6,
-      }),
-    );
-    dome.position.y = 0.045;
-
-    const emitter = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.05, 0.07, 0.025, 16),
-      new THREE.MeshStandardMaterial({ color: 0x222222, emissive: beamColor, emissiveIntensity: 1.2 }),
-    );
-    emitter.position.y = -0.075;
-
-    this.lights = [];
-    const lightGeometry = new THREE.SphereGeometry(0.018, 8, 6);
-    for (let index = 0; index < lightCount; index++) {
-      const angle = (index / lightCount) * Math.PI * 2;
-      const light = new THREE.Mesh(
-        lightGeometry,
-        new THREE.MeshStandardMaterial({ color: 0x220000, emissive: lightColor, emissiveIntensity: 1 }),
-      );
-      light.position.set(Math.cos(angle) * 0.245, 0.028, Math.sin(angle) * 0.245);
-      this.lights.push(light);
-    }
-
+    // --- ANNEAU LUMINEUX SOUS L'OVNI ---
     this.glowMaterial = new THREE.MeshStandardMaterial({
       color: 0x111111,
       emissive: beamColor,
@@ -86,19 +139,9 @@ export default class Ufo {
     });
     const glowRing = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.012, 8, 40), this.glowMaterial);
     glowRing.rotation.x = Math.PI / 2;
-    glowRing.position.y = -0.062;
+    glowRing.position.y = MODEL_BOTTOM - 0.005;
 
-    const antenna = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.004, 0.006, 0.09, 6),
-      new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.8, roughness: 0.3 }),
-    );
-    antenna.position.y = 0.19;
-    this.tipMaterial = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: lightColor, emissiveIntensity: 1 });
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.014, 10, 8), this.tipMaterial);
-    tip.position.y = 0.24;
-
-    for (const mesh of [hull, dome, emitter, antenna, tip, ...this.lights]) mesh.castShadow = true;
-
+    // --- RAYON ---
     const beamGeometry = new THREE.ConeGeometry(0.35, 1, 32, 1, true);
     beamGeometry.translate(0, -0.5, 0);
     this.beamMaterial = new THREE.MeshStandardMaterial({
@@ -113,14 +156,42 @@ export default class Ufo {
       side: THREE.DoubleSide,
     });
     this.beam = new THREE.Mesh(beamGeometry, this.beamMaterial);
-    this.beam.position.y = -0.08;
+    this.beam.position.y = MODEL_BOTTOM;
     this.beam.renderOrder = 1;
 
-    this.group.add(hull, dome, emitter, glowRing, antenna, tip, ...this.lights, this.beam);
+    this.group.add(glowRing, this.beam);
     this.setBeam(0);
     this.setGlow(0);
     this.setBeamLength(1);
     this.setLights(0);
+  }
+
+  addModel(model) {
+    // met le modèle à la taille de l'ancien OVNI, centré, le dessous sur le rayon
+    const box = new THREE.Box3().setFromObject(model);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const scale = MODEL_DIAMETER / Math.max(size.x, size.z);
+    model.scale.setScalar(scale);
+    model.position.set(-center.x * scale, MODEL_BOTTOM - box.min.y * scale, -center.z * scale);
+
+    model.traverse((object) => {
+      if (!object.isMesh) return;
+      object.castShadow = true;
+      if (object.name === RIM_LIGHTS) {
+        object.material = rimLightMaterial(object.material, this.lightColor);
+        this.rimMaterial = object.material;
+      } else if (object.name === WINDOW_LIGHTS) {
+        object.material = object.material.clone();
+        object.material.color.multiplyScalar(LIGHT_OFF);
+        object.material.emissive.set(this.lightColor);
+        this.windowMaterial = object.material;
+      } else {
+        object.material = object.material.clone();
+      }
+    });
+    this.model.add(model);
+    this.setLights(this.lightPhase);
   }
 
   setBeam(t) {
@@ -137,17 +208,23 @@ export default class Ufo {
     this.beam.scale.setScalar(Math.max(length, 0.001));
   }
 
+  // cercles du bord : vague qui tourne / hublots : clignotent ensemble
   setLights(phase) {
-    const count = this.lights.length;
-    this.lights.forEach((light, index) => {
-      const wave = 0.5 + 0.5 * Math.cos(phase - (index / count) * Math.PI * 2);
-      light.material.emissiveIntensity = 0.2 + 2.8 * wave ** 4;
-    });
-    this.tipMaterial.emissiveIntensity = 0.3 + 2.7 * Math.max(0, Math.sin(phase * 0.35)) ** 16;
+    this.lightPhase = phase;
+    if (this.rimMaterial) this.rimMaterial.userData.phase.value = phase;
+    if (this.windowMaterial) {
+      this.windowMaterial.emissiveIntensity = 0.1 + 2.9 * Math.max(0, Math.sin(phase * 0.35)) ** 16;
+    }
   }
 
   dispose() {
+    this.disposed = true;
     this.group.removeFromParent();
+    // la géométrie du modèle est partagée entre les OVNIs : on ne libère que les matériaux
+    this.model.traverse((object) => {
+      if (object.isMesh) object.material.dispose();
+    });
+    this.group.remove(this.model);
     disposeObject(this.group);
   }
 }
