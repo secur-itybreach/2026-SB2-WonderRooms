@@ -2,8 +2,8 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 const bakedTextures = {
-  MountainTop: new URL("./Test/Textures/Images-Textures/Mountain_Texture_top.png", import.meta.url).href,
-  MountainSides: new URL("./Test/Textures/Images-Textures/Mountain_Wax_Sides.png", import.meta.url).href,
+  MountainTop: new URL("./3D_Models/Textures/Mountain_Texture_top.png", import.meta.url).href,
+  MountainSides: new URL("./3D_Models/Textures/Mountain_Wax_Sides.png", import.meta.url).href,
 };
 
 export default class MountainModel {
