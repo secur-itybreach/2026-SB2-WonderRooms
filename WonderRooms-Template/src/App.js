@@ -1,6 +1,7 @@
 import { readUrlParams } from "./SceneConfig.js";
 import Stage from "./Stage.js";
-import Floor from "./Floor.js";
+import TableModel from "./TableModel.js";
+import TableDebug from "./TableDebug.js";
 import Lights from "./Lights.js";
 import Stations from "./Stations.js";
 import MountainModel from "./MountainModel.js";
@@ -18,21 +19,19 @@ export default class App {
     const { theme } = config;
     const stage = new Stage(theme.background);
     const { scene, camera, renderer } = stage;
-    const floor = new Floor({
-      color: theme.floor,
-      maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
-    });
+    const table = new TableModel({ scale: 1.05, x: -0.0666, y: -0.1644, z: 0.0527, rotation: -1.5708 });
     const lights = new Lights();
-    scene.add(floor.mesh, lights.group);
+    scene.add(table.group, lights.group);
 
     const stations = new Stations({
       scene,
       camera,
       domElement: renderer.domElement,
-      thickness: floor.thickness,
+      thickness: 0.26,
     });
     const mountain = new MountainModel({ sections: stations.sectionBounds() });
     scene.add(mountain.group);
+    const tableDebug = config.debugTable ? new TableDebug({ table, mountain, stage, scene }) : null;
     const gobo = new SectionGobo({ mountain });
     scene.add(gobo.group);
     stations.createAnims({ mountain, theme });
@@ -47,9 +46,10 @@ export default class App {
       sync.dispose();
       stations.dispose();
       gobo.dispose();
+      tableDebug?.dispose();
       mountain.dispose();
       lights.dispose();
-      floor.dispose();
+      table.dispose();
       stage.dispose();
     };
   }

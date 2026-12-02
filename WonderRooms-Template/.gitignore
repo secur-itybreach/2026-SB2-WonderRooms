@@ -29,3 +29,5 @@ config/firebaseConfig.js
 
 # Session notes (local only)
 src/Test/documentation/session-animations.md
+
+/src/3D_Models/Table.glb

@@ -21,7 +21,8 @@ export function readUrlParams() {
   return {
     sceneId: color,
     userName: params.get("name") || "ecal-mid2",
-    theme: isMulti ? { background: "#c9c9c9", floor: "#7a7a7a" } : themes[color],
+    theme: isMulti ? { background: "#3d0d0d", floor: "#b73a3a" } : themes[color],
     isMulti,
+    debugTable: params.get("debugTable") === "1",
   };
 }
