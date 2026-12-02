@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-const defaultFile = new URL("./3D_Models/Table_02.glb", import.meta.url).href;
-const defaultTexture = new URL("./3D_Models/Textures/Metal_Table_Combined_Texture.png", import.meta.url).href;
+const defaultFile = new URL("./3D_Models/Table_Red.glb", import.meta.url).href;
+const defaultTexture = new URL("./3D_Models/Textures/Combine_Table_Texture_Red.png", import.meta.url).href;
 const defaultScale = 7.6 / 7770.48 * 1000;
 const defaultRotation = -Math.PI / 2;
 const mountainBaseOffset = 0.2;
