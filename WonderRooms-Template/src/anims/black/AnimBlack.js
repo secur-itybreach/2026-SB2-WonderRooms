@@ -2,18 +2,30 @@ import * as THREE from "three";
 import BlackHole from "./BlackHole.js";
 import TerrainShards from "./TerrainShards.js";
 import TerrainWall from "../shared/TerrainWall.js";
+import { Timeline, bump, easeInBack, easeInCubic, easeInQuad, easeOutBack, easeOutCubic, segment } from "../shared/Motion.js";
 
-const DURATION = 5;
-const OPEN_END = 0.2;
+const DURATION_IN = 5.5;
+const DURATION_OUT = 4.2;
+const OPEN_END = 0.18;
 const PULL_START = 0.13;
-const CLOSE_START = 0.78;
-const SHARD_STAGGER = 0.48;
-const SHARD_TRAVEL = 0.30;
+const CLOSE_START = 0.8;
+const SHARD_STAGGER = 0.46;
+const SHARD_TRAVEL = 0.3;
 const DISSOLVE_DURATION = 0.035;
 const SHARD_COUNT = 180;
+const CHIP_THICKNESS = 0.24;
 const MASK_SIZE = 512;
+const SPIN_SPEED = 2.2;
+const SPIN_BOOST = 5;
+const DUST_COUNT = 110;
+const DUST_COLORS = [0x3a0a52, 0xb8308c, 0xff9a2e, 0x6b1d7a, 0x14161b, 0xb8308c];
 const UP = new THREE.Vector3(0, 1, 0);
-const { clamp, lerp, smoothstep } = THREE.MathUtils;
+const { clamp, lerp } = THREE.MathUtils;
+
+function hash(index, salt) {
+  const value = Math.sin(index * 12.9898 + salt * 78.233) * 43758.5453;
+  return value - Math.floor(value);
+}
 
 export default class AnimBlack {
   constructor({ mountain, sectionId }) {
@@ -21,9 +33,13 @@ export default class AnimBlack {
     this.sectionId = sectionId;
     this.active = false;
     this.disposed = false;
+    this.timeline = new Timeline({ durationIn: DURATION_IN, durationOut: DURATION_OUT });
     this.progress = 0;
+    this.time = 0;
+    this.spin = 0;
     this.maskProgress = { value: 0 };
     this.shardTransform = new THREE.Object3D();
+    this.dustTransform = new THREE.Object3D();
 
     mountain.ready.then(() => {
       if (this.disposed) return;
@@ -47,25 +63,85 @@ export default class AnimBlack {
       this.hole.group.scale.setScalar(this.size * 0.7);
       this.hole.setSize(0);
       mountain.group.add(this.hole.group);
+      this.prepareDust();
       this.prepareTerrain();
     });
   }
 
   setActive(active) {
-    if (this.active === active) return;
     this.active = active;
   }
 
-  update(delta, elapsed = delta) {
-    if (!this.hole || this.progress === Number(this.active)) return;
-    this.progress = clamp(this.progress + (this.active ? 1 : -1) * elapsed / DURATION, 0, 1);
-    const opening = smoothstep(this.progress, 0, OPEN_END);
-    const closing = smoothstep(this.progress, CLOSE_START, 1);
-    this.hole.setSize(opening * (1 - closing));
-    this.hole.setSpin(smoothstep(this.progress, 0, 1) * DURATION * 3.8);
+  update(delta) {
+    if (!this.hole) return;
+    const moving = this.timeline.update(this.active, delta);
+    if (!moving && this.timeline.value === 0) return;
+    this.progress = this.timeline.value;
+    this.time += delta;
+
+    const opening = easeOutBack(segment(this.progress, 0, OPEN_END), 1.8);
+    const collapse = easeInBack(segment(this.progress, CLOSE_START, 1), 2.4);
+    const open = Math.max(opening * (1 - collapse), 0);
+    const feeding = bump(segment(this.progress, PULL_START, CLOSE_START + 0.05));
+    const breathe = 1 + 0.035 * Math.sin(this.time * 4.2) * open;
+    this.hole.setSize(open * breathe);
+    this.spin += delta * (SPIN_SPEED + SPIN_BOOST * feeding) * Math.min(open, 1);
+    this.hole.setSpin(this.spin);
+    const flash = bump(segment(this.progress, CLOSE_START + 0.08, 1)) ** 2;
+    this.hole.setGlow(0.75 + 0.35 * feeding + 0.25 * Math.sin(this.time * 6.5) * feeding + 1.6 * flash);
+    this.hole.group.rotation.set(0.06 * Math.sin(this.time * 0.8), 0, 0.06 * Math.cos(this.time * 0.65));
 
     this.setTerrainDissolving(this.progress > this.firstDeparture);
     if (this.dissolving) this.moveShards();
+    this.moveDust(delta, Math.min(open, 1) * easeOutCubic(segment(this.progress, OPEN_END * 0.5, PULL_START + 0.1)));
+  }
+
+  prepareDust() {
+    const geometry = new THREE.OctahedronGeometry(1, 0);
+    const material = new THREE.MeshBasicMaterial({ toneMapped: false });
+    this.dust = new THREE.InstancedMesh(geometry, material, DUST_COUNT);
+    this.dust.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.dust.frustumCulled = false;
+    this.dust.visible = false;
+    const color = new THREE.Color();
+    this.dustParticles = Array.from({ length: DUST_COUNT }, (_, index) => {
+      this.dust.setColorAt(index, color.set(DUST_COLORS[index % DUST_COLORS.length]));
+      return {
+        offset: hash(index, 1),
+        rate: lerp(0.28, 0.55, hash(index, 2)),
+        angle: hash(index, 3) * Math.PI * 2,
+        reach: lerp(0.75, 1.3, hash(index, 4)),
+        height: (hash(index, 5) - 0.5) * 0.22,
+        size: lerp(0.008, 0.018, hash(index, 6)),
+      };
+    });
+    this.dust.instanceColor.needsUpdate = true;
+    this.dustPivot = new THREE.Group();
+    this.dustPivot.position.copy(this.hole.group.position);
+    this.dustPivot.scale.copy(this.hole.group.scale);
+    this.dustPivot.rotation.x = 0.35;
+    this.dustPivot.add(this.dust);
+    this.mountain.group.add(this.dustPivot);
+  }
+
+  moveDust(delta, amount) {
+    this.dust.visible = amount > 0.001;
+    if (!this.dust.visible) return;
+    this.dustPivot.rotation.z = this.hole.group.rotation.z;
+    const transform = this.dustTransform;
+    this.dustParticles.forEach((particle, index) => {
+      const phase = (this.time * particle.rate + particle.offset) % 1;
+      const fall = easeInQuad(phase);
+      const radius = lerp(particle.reach, 0.3, fall);
+      const angle = particle.angle + this.spin * 0.6 + fall * Math.PI * 3;
+      transform.position.set(Math.cos(angle) * radius, particle.height * (1 - fall), Math.sin(angle) * radius);
+      transform.rotation.set(0, -(angle + Math.PI / 2), 0);
+      const scale = particle.size * amount * bump(phase) * lerp(1.3, 0.7, fall);
+      transform.scale.set(scale * lerp(2.5, 5, fall), scale, scale);
+      transform.updateMatrix();
+      this.dust.setMatrixAt(index, transform.matrix);
+    });
+    this.dust.instanceMatrix.needsUpdate = true;
   }
 
   prepareTerrain() {
@@ -80,6 +156,7 @@ export default class AnimBlack {
     this.batch.perObjectFrustumCulled = false;
     this.batch.sortObjects = false;
     this.batch.frustumCulled = false;
+    this.batch.castShadow = true;
     this.batch.receiveShadow = true;
     this.batch.visible = false;
     mountain.group.add(this.batch);
@@ -91,13 +168,17 @@ export default class AnimBlack {
       const geometry = this.batch.addGeometry(shard.geometry);
       const instance = this.batch.addInstance(geometry);
       this.batch.setVisibleAt(instance, false);
-      const jitter = (Math.sin(index * 12.9898) * 43758.5453) % 1;
+      if (!shard.geometry.boundingBox) shard.geometry.computeBoundingBox();
       return {
         instance,
         outline: shard.userData.outline,
         rest: shard.position.clone(),
-        start: PULL_START + SHARD_STAGGER * clamp(distances[index] / farthest + jitter * 0.07, 0, 1),
+        half: shard.geometry.boundingBox.max.y,
+        start: PULL_START + SHARD_STAGGER * clamp(distances[index] / farthest + hash(index, 7) * 0.07, 0, 1),
         axis: new THREE.Vector3(1, 0.4, index % 2 ? 0.65 : -0.65).normalize(),
+        turns: lerp(0.9, 1.5, hash(index, 8)),
+        rise: lerp(0.22, 0.4, hash(index, 9)),
+        tumble: lerp(3, 6, hash(index, 10)),
       };
     });
     terrain.dispose();
@@ -157,23 +238,23 @@ export default class AnimBlack {
       shader.uniforms.worldToMountain = { value: worldToMountain };
       shader.vertexShader = `
         uniform mat4 worldToMountain;
-        varying vec2 terrainPosition;
+        varying vec3 terrainPosition;
         ${shader.vertexShader.replace("#include <project_vertex>", `
           #include <project_vertex>
-          terrainPosition = (worldToMountain * modelMatrix * vec4(transformed, 1.0)).xz;
+          terrainPosition = (worldToMountain * modelMatrix * vec4(transformed, 1.0)).xyz;
         `)}
       `;
       shader.fragmentShader = `
         uniform float maskProgress;
         uniform sampler2D terrainMask;
         uniform vec4 maskBounds;
-        varying vec2 terrainPosition;
+        varying vec3 terrainPosition;
         ${shader.fragmentShader.replace("#include <clipping_planes_fragment>", `
           #include <clipping_planes_fragment>
-          vec2 maskUV = (terrainPosition - maskBounds.xy) * maskBounds.zw;
+          vec2 maskUV = (terrainPosition.xz - maskBounds.xy) * maskBounds.zw;
           float departure = texture2D(terrainMask, maskUV).r;
           float dissolve = smoothstep(0.0, ${DISSOLVE_DURATION}, maskProgress - departure);
-          float grain = fract(sin(dot(floor(maskUV * 1024.0), vec2(12.9898, 78.233))) * 43758.5453);
+          float grain = fract(sin(dot(vec3(floor(maskUV * 1024.0), floor(terrainPosition.y * 160.0)), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
           if (dissolve > grain) discard;
         `)}
       `;
@@ -217,32 +298,41 @@ export default class AnimBlack {
     }
     const pivot = this.hole.group.position;
     const transform = this.shardTransform;
-    for (const { instance, rest, axis, start } of this.fragments) {
+    for (const { instance, rest, half, axis, start, turns, rise, tumble } of this.fragments) {
       const time = clamp((this.progress - start) / SHARD_TRAVEL, 0, 1);
       const visible = time > 0 && time < 1;
       this.batch.setVisibleAt(instance, visible);
       if (!visible) continue;
 
-      const pull = smoothstep(time, 0.12, 1);
-      const lift = smoothstep(time, 0, 0.42);
-      const spiral = smoothstep(time, 0.08, 1);
-      transform.position.copy(rest).sub(pivot).applyAxisAngle(UP, spiral * Math.PI * 2)
-        .multiplyScalar(1 - pull).add(pivot);
-      transform.position.y += this.size * 0.31 * lift * (1 - pull);
-      transform.quaternion.setFromAxisAngle(axis, lift * 2.4 + spiral * 3.2);
-      const scale = smoothstep(time, 0, 0.12) * (1 - smoothstep(time, 0.15, 1));
-      transform.scale.set(scale, scale * 0.25, scale);
+      const peel = easeOutCubic(segment(time, 0, 0.18));
+      const lift = easeOutCubic(segment(time, 0, 0.45));
+      const pull = easeInCubic(segment(time, 0.08, 1));
+      const spiral = easeInQuad(time) * turns * Math.PI * 2;
+      const thickness = lerp(1, CHIP_THICKNESS, peel);
+      transform.position.copy(rest).sub(pivot).applyAxisAngle(UP, spiral).multiplyScalar(1 - pull).add(pivot);
+      transform.position.y += half * (1 - thickness) * (1 - pull) + this.size * rise * lift * (1 - pull);
+      transform.quaternion.setFromAxisAngle(axis, easeInQuad(segment(time, 0.12, 1)) * tumble);
+      const shrink = 1 - easeInCubic(segment(time, 0.5, 1));
+      const stretch = 1 + 0.6 * pull * shrink;
+      transform.scale.set(shrink * stretch, thickness * shrink, shrink / stretch);
       transform.updateMatrix();
       this.batch.setMatrixAt(instance, transform.matrix);
     }
-    this.batch.visible = this.progress < PULL_START + SHARD_STAGGER + SHARD_TRAVEL;
+    this.batch.visible = this.progress < PULL_START + SHARD_STAGGER + SHARD_TRAVEL + 0.08;
   }
 
   dispose() {
     this.disposed = true;
-    this.setTerrainDissolving(false);
+    if (this.batch) this.setTerrainDissolving(false);
     this.hole?.dispose();
     this.hole = null;
+    if (this.dust) {
+      this.dustPivot.removeFromParent();
+      this.dust.geometry.dispose();
+      this.dust.material.dispose();
+      this.dust.dispose();
+      this.dust = null;
+    }
     if (!this.batch) return;
     for (const wall of this.walls) wall.dispose();
     for (const material of this.maskedMaterials) material.dispose();

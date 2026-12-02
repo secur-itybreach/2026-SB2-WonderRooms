@@ -44,9 +44,9 @@ export default class Stage {
 
   start(update) {
     this.renderer.setAnimationLoop((time) => {
-      const elapsed = (time - (this.lastTime ?? time)) / 1000;
+      const delta = (time - (this.lastTime ?? time)) / 1000;
       this.lastTime = time;
-      update(Math.min(elapsed, 0.05), elapsed);
+      update(Math.min(Math.max(delta, 0), 0.05));
     });
   }
 

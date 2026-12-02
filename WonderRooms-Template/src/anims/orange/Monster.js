@@ -120,8 +120,20 @@ export default class Monster {
     this.root.visible = amount > 0.0001;
   }
 
-  setSpread(t) {
+  setBlink(t) {
+    const open = 1 - 0.9 * THREE.MathUtils.clamp(t, 0, 1);
+    for (const { pivot } of this.eyes) pivot.scale.set(1, open, 1);
+  }
+
+  setSpread(t, { stagger = 0, overshoot = 0 } = {}) {
     this.spread = THREE.MathUtils.clamp(t, 0, 1);
+    const count = this.tentacles.length;
+    const span = 1 - stagger * (count - 1);
+    const tentacleSpread = (index) => {
+      const local = THREE.MathUtils.clamp((this.spread - stagger * index) / span, 0, 1);
+      if (overshoot <= 0) return local;
+      return 1 + (overshoot + 1) * (local - 1) ** 3 + overshoot * (local - 1) ** 2;
+    };
     const wide = 1 + 0.55 * this.spread;
     const tall = 1 - 0.72 * this.spread;
     this.bodyPivot.scale.set(wide, tall, wide);
@@ -131,15 +143,16 @@ export default class Monster {
     }
 
     const points = [];
-    for (const { mesh, angle, reach, flip } of this.tentacles) {
+    for (const [index, { mesh, angle, reach, flip }] of this.tentacles.entries()) {
+      const spread = tentacleSpread(index);
       const out = new THREE.Vector3(Math.sin(angle), 0, Math.cos(angle));
       const side = new THREE.Vector3(out.z, 0, -out.x);
       points.length = 0;
       CURLED.forEach(([curledRadius, curledY, curledSide], index) => {
         const [flatRadius, flatY, flatSide] = FLAT[index];
-        const radius = THREE.MathUtils.lerp(curledRadius, flatRadius * reach, this.spread);
-        const y = THREE.MathUtils.lerp(curledY, flatY, this.spread);
-        const offset = THREE.MathUtils.lerp(curledSide, flatSide, this.spread) * flip;
+        const radius = THREE.MathUtils.lerp(curledRadius, flatRadius * reach, spread);
+        const y = Math.max(THREE.MathUtils.lerp(curledY, flatY, spread), 0.02);
+        const offset = THREE.MathUtils.lerp(curledSide, flatSide, spread) * flip;
         points.push(out.clone().multiplyScalar(radius).addScaledVector(side, offset).setY(y));
       });
       const tube = taperedTube(new THREE.CatmullRomCurve3(points));
@@ -181,6 +194,10 @@ export default class Monster {
     }
     position.needsUpdate = true;
     this.body.geometry.computeVertexNormals();
+    this.tentacles.forEach(({ mesh }, index) => {
+      mesh.rotation.y = 0.07 * Math.sin(time * 1.7 + index * 1.9);
+      mesh.position.y = 0.015 * Math.sin(time * 2.3 + index * 2.7);
+    });
   }
 
   dispose() {

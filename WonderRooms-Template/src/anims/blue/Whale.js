@@ -10,8 +10,10 @@ export default class Whale {
     arcDuration = 4,
     pause = [1.5, 3.5],
     peak = 0,
+    surfaceAt = null,
   }) {
     this.mountain = mountain;
+    this.surfaceAt = surfaceAt ?? ((x, z) => mountain.heightAt(x, z));
     this.sectionId = sectionId;
     this.length = length;
     this.arcDuration = arcDuration;
@@ -28,6 +30,7 @@ export default class Whale {
 
     this.state = "waiting";
     this.timer = 0.5;
+    this.speed = 1;
     this.progress = 0;
     this.path = null;
     this.paths = null;
@@ -104,7 +107,8 @@ export default class Whale {
       return;
     }
 
-    this.progress += (delta / this.arcDuration) * (water.active ? 1 : 2.5);
+    this.speed = THREE.MathUtils.damp(this.speed, water.active ? 1 : 2.5, 3, delta);
+    this.progress += (delta / this.arcDuration) * this.speed;
     if (this.progress >= 1) {
       this.body.visible = false;
       this.state = "waiting";
@@ -162,7 +166,7 @@ export default class Whale {
       drop.velocity.multiplyScalar(drag);
       drop.position.addScaledVector(drop.velocity, delta);
       const t = drop.age / drop.life;
-      const surface = this.mountain.heightAt(drop.position.x, drop.position.z);
+      const surface = this.surfaceAt(drop.position.x, drop.position.z);
       if (t >= 1 || (drop.velocity.y < 0 && drop.position.y < surface)) continue;
 
       const fade = t < 0.1 ? t / 0.1 : 1 - ((t - 0.1) / 0.9) ** 2;
@@ -196,6 +200,7 @@ export default class Whale {
       ],
     };
     this.progress = 0;
+    this.speed = 1;
     this.state = "arc";
     this.body.visible = true;
     this.place(0);
@@ -207,7 +212,7 @@ export default class Whale {
     const x = center.x + direction.x * along;
     const z = center.y + direction.y * along;
     const offset = -this.depth + (this.depth + this.peak) * Math.sin(Math.PI * t);
-    return new THREE.Vector3(x, this.mountain.heightAt(x, z) + offset, z);
+    return new THREE.Vector3(x, this.surfaceAt(x, z) + offset, z);
   }
 
   place(t) {
@@ -266,11 +271,11 @@ export default class Whale {
     const { x, z } = point;
     const e = 0.05;
     const normal = new THREE.Vector3(
-      this.mountain.heightAt(x - e, z) - this.mountain.heightAt(x + e, z),
+      this.surfaceAt(x - e, z) - this.surfaceAt(x + e, z),
       2 * e,
-      this.mountain.heightAt(x, z - e) - this.mountain.heightAt(x, z + e),
+      this.surfaceAt(x, z - e) - this.surfaceAt(x, z + e),
     ).normalize();
-    mesh.position.set(x, this.mountain.heightAt(x, z) + 0.01, z);
+    mesh.position.set(x, this.surfaceAt(x, z) + 0.01, z);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
     mesh.userData.age = 0;
     mesh.visible = true;
