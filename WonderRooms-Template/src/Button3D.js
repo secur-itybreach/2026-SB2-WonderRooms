@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
 export default class Button3D extends EventTarget {
-  constructor({ size, height, baseY = 0, camera, domElement, mode = "momentary", radius = 0.05, color = "#e88b35" }) {
+  constructor({ size, height, baseY = 0, camera, domElement, mode = "momentary", radius = 0.05, color = "#e88b35", glow = 1.4 }) {
     super();
     this.camera = camera;
     this.domElement = domElement;
@@ -21,9 +21,15 @@ export default class Button3D extends EventTarget {
       hover: new THREE.Color(color).offsetHSL(0, 0, 0.08).getStyle(),
     };
 
+    this.glow = glow;
     this.mesh = new THREE.Mesh(
       new RoundedBoxGeometry(size, height, size, 3, radius),
-      new THREE.MeshStandardMaterial({ color: this.colors.normal, roughness: 0.8 }),
+      new THREE.MeshStandardMaterial({
+        color: this.colors.normal,
+        emissive: color,
+        emissiveIntensity: 0,
+        roughness: 0.8,
+      }),
     );
     this.mesh.position.y = this.restY;
 
@@ -85,6 +91,10 @@ export default class Button3D extends EventTarget {
 
     const hovered = this.isHit(this.pointerEvent);
     this.mesh.material.color.set(hovered ? this.colors.hover : this.colors.normal);
+    const glow = down ? this.glow : 0;
+    this.mesh.material.emissiveIntensity = THREE.MathUtils.damp(
+      this.mesh.material.emissiveIntensity, glow, 12, delta,
+    );
     this.domElement.style.cursor = hovered ? "pointer" : this.defaultCursor;
   }
 
