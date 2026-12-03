@@ -18,37 +18,48 @@ const ARRIVAL_STAGGER = 0.06;
 const BEAM_START = 0.32; // moment (0 → 1) où les rayons ont le droit de s'allumer
 const BEAM_END = 0.5;
 
-// --- DANSE : chaque OVNI se déplace, puis scanne, et ainsi de suite ---
+// --- CHORÉGRAPHIE : toujours la même, en boucle ---
+// chaque OVNI suit une courbe douce qui passe par tous les points : il ralentit pour scanner,
+// sans jamais s'arrêter net, puis réaccélère vers le point suivant
+// u = position en x dans la zone rouge (0 → 1), v = position en z (0 → 1)
+// h = hauteur du scan au-dessus du relief (en taille d'OVNI) : petit = petite tache, grand = grande tache
+// 5 points (nombre impair) : avec le décalage de 3 et le demi-temps d'écart entre les deux OVNIs,
+// ils sont toujours à 2,5 points l'un de l'autre, donc chacun de l'autre côté de la boucle
+const CHOREOGRAPHY = [
+  { u: 0.15, v: 0.2, h: 0.55 },
+  { u: 0.75, v: 0.1, h: 0.8 },
+  { u: 0.9, v: 0.6, h: 0.5 },
+  { u: 0.5, v: 0.92, h: 0.75 },
+  { u: 0.1, v: 0.7, h: 0.65 },
+];
+// le 2e OVNI suit la même boucle, mais en partant de ce nombre de points plus loin
+// (si tu changes le nombre de points : garde un nombre impair N et mets (N + 1) / 2 ici)
+const SECOND_UFO_OFFSET = 3;
 // avec MOVE_TIME = SCAN_TIME, l'un scanne pendant que l'autre bouge (chacun son tour)
-const MOVE_TIME = 2.5; // secondes pour changer de zone
-const SCAN_TIME = 2.5; // secondes de scan à un endroit
-// l'OVNI suit son trajet avec de l'inertie (comme accroché à un ressort souple)
-const FOLLOW_FREQUENCY = 0.9; // plus haut = suit plus vite / plus bas = plus mou, plus flottant
-const FOLLOW_DAMPING = 0.7; // 1 = s'arrête net sur la cible, plus bas = dépasse un peu et revient
+const MOVE_TIME = 2.5; // secondes pour aller d'un point au suivant
+const SCAN_TIME = 2.5; // secondes de scan à un point
 const PATH_LIFT = 0.45; // marge au-dessus du relief pendant le trajet (en taille d'OVNI)
-const DRIFT = 0.06; // l'OVNI dérive un peu pendant le scan (en unités du projet)
+const CRUISE = 0.1; // vitesse gardée pendant le scan (0 = arrêt complet, plus haut = glisse plus)
+const DRIFT = 0.04; // l'OVNI dérive un peu sur place (en unités du projet)
 const SWAY = 0.25; // l'OVNI tourne un peu sur lui-même en flottant
-const MIN_GAP = 1.8; // écart minimum entre les deux OVNIs à l'écran (en largeur d'OVNI)
-const SEPARATION = 120; // force qui les écarte quand ils se chevauchent
 const UFO_WIDTH = 0.6; // largeur du modèle (même valeur que MODEL_DIAMETER dans Ufo.js)
 const EDGE_MARGIN = 0.3; // distance minimum entre le centre de l'OVNI et le bord de la zone rouge (en taille d'OVNI)
-const TARGET_INSET = 0.18; // marge au bord de la section (part de sa taille) pour choisir les points
-const TARGET_CANDIDATES = 32; // nombre de points essayés pour trouver un endroit encore libre
-const RECENT_COUNT = 6; // nombre de derniers endroits scannés à éviter
-const ARC = 0.3; // courbe du trajet (part de la distance) : les deux OVNIs tournent en sens inverse
-// hauteur pendant le scan, au-dessus du sol (en taille d'OVNI) : tirée au hasard entre les deux
-const SCAN_HEIGHT_MIN = 0.35; // tout près du sol → petite tache
-const SCAN_HEIGHT_MAX = 0.95; // plus haut → grande tache
-const GROUND_SAMPLE_RADIUS = 0.3; // regarde le sol autour du point pour ne pas rentrer dans une pente
-const ALTITUDE_STEP = 0.3; // le 2e OVNI vole un peu plus haut pour ne pas cogner le 1er
-const CLEARANCE = 0.8;
+const TARGET_INSET = 0.18; // marge au bord de la section (part de sa taille) : u/v = 0 et 1 correspondent à cette marge
+// sécurité anti-collision : on regarde le relief sous tout le disque, pas seulement sous son centre
+const CLEARANCE_RADIUS = 0.6; // rayon de la zone vérifiée (en largeur d'OVNI : 0.5 = juste le bord du disque)
+const MIN_CLEARANCE = 0.3; // l'OVNI ne descend jamais plus près du relief que ça (en taille d'OVNI)
+const ALTITUDE_STEP = 0.3; // le 2e OVNI passe un peu plus haut pendant ses trajets
+// distance minimum souhaitée entre deux OVNIs (en taille d'OVNI) : en dessous, ils s'écartent doucement
+// (ils ne descendent jamais sous 75 % de cette valeur) ; plus haut = plus espacés
+const SEPARATION = 1.2;
 const DESCENT_RATIO = 1.1;
-const BOB_HEIGHT = 0.08;
-const BOB_SPEED = 2.5;
+const BOB_HEIGHT = 0.08; // flottement de haut en bas (en taille d'OVNI)
+const BOB_SPEED = 1.8;
 const LIGHT_SPEED = 9;
-const BANK = 0.11;
-const BANK_LIMIT = 0.4;
-const BANK_RESPONSE = 3;
+const BANK = 0.09; // l'OVNI penche dans le sens où il avance
+const BANK_ACCEL = 0.05; // ... et encore plus quand il accélère / freine (penche en arrière pour freiner)
+const BANK_LIMIT = 0.35;
+const BANK_RESPONSE = 2.5; // plus bas = penche plus lentement, plus mou
 
 // --- OVNI / RAYON ---
 const UFO_SIZE_RATIO = 0.35;
@@ -56,7 +67,6 @@ const BEAM_EMISSIVE_INTENSITY = 0.7;
 const BEAM_RADIUS = 0.35;
 const EMITTER_OFFSET = 0.08;
 const MIN_BEAM_LENGTH = 0.001;
-const HEIGHT_SAMPLE_STEP = 0.02;
 const RING_COUNT = 2;
 const RING_SPEED = 0.9;
 const RING_LIFT = 0.012;
@@ -72,14 +82,9 @@ const CONTOUR_SPACING = 0.18;
 const CONTOUR_HALF_WIDTH = 0.065;
 const CONTOUR_GLOW_WIDTH = 0.14;
 
-const { clamp, damp, lerp, randFloat } = THREE.MathUtils;
+const { clamp, damp, lerp } = THREE.MathUtils;
 const CYCLE = MOVE_TIME + SCAN_TIME;
-const offset = new THREE.Vector3();
-const screenA = new THREE.Vector3();
-const screenB = new THREE.Vector3();
-const cameraRight = new THREE.Vector3();
-const cameraUp = new THREE.Vector3();
-const pushVector = new THREE.Vector3();
+const pathPosition = new THREE.Vector3();
 
 export default class AnimRed {
   constructor({ mountain, sectionId, camera }) {
@@ -96,7 +101,6 @@ export default class AnimRed {
     this.ufos = [];
     this.rings = [];
     this.spots = [];
-    this.recent = [];
     this.restoreMaterials = [];
     this.origin = new THREE.Vector3();
     this.scan = {
@@ -127,7 +131,6 @@ export default class AnimRed {
         zMax: bounds.zMax - depth * TARGET_INSET,
       };
       this.ufoScale = Math.min(width, depth) * UFO_SIZE_RATIO;
-      this.altitude = sectionPeak(mountain, bounds) + CLEARANCE;
       this.entryOffset = [
         { distance: this.centerX - terrain.xMin, x: -1, z: 0 },
         { distance: terrain.xMax - this.centerX, x: 1, z: 0 },
@@ -147,7 +150,7 @@ export default class AnimRed {
       );
       this.ringBase = this.ringGeometry.attributes.position.array.slice();
       for (let index = 0; index < UFO_COUNT; index++) {
-        const ufo = new Ufo({ beamColor: 0xcf0000 });
+        const ufo = new Ufo({ beamColor: 0xffcfcf });
         ufo.beamMaterial.blending = THREE.NormalBlending;
         ufo.beamMaterial.emissiveIntensity = BEAM_EMISSIVE_INTENSITY;
         ufo.beamMaterial.toneMapped = false;
@@ -159,14 +162,11 @@ export default class AnimRed {
           bank: new THREE.Vector2(),
           previous: new THREE.Vector3(),
           placed: false,
-          from: new THREE.Vector2(),
-          to: new THREE.Vector2(),
-          fromHeight: 0,
-          toHeight: 0,
+          points: [],
           pathLift: 0,
-          target: new THREE.Vector3(),
-          body: new THREE.Vector3(),
-          velocity: new THREE.Vector3(),
+          velocity: new THREE.Vector2(),
+          base: new THREE.Vector2(), // position sur la chorégraphie, avant l'écartement
+          hasBase: false,
           step: 0,
           spot: null,
         });
@@ -189,6 +189,11 @@ export default class AnimRed {
           this.rings.push({ mesh, owner: index, offset: ring / RING_COUNT });
         }
       }
+      this.waypoints = CHOREOGRAPHY.map(({ u, v, h }) => {
+        const x = lerp(this.area.xMin, this.area.xMax, u);
+        const z = lerp(this.area.zMin, this.area.zMax, v);
+        return { x, z, height: this.groundUnder(x, z) + h * this.ufoScale };
+      });
       this.resetDance();
     });
   }
@@ -197,189 +202,79 @@ export default class AnimRed {
     this.active = active;
   }
 
-  // nouveau départ : on efface les cercles et on choisit les premiers points
+  // nouveau départ : on efface les cercles et chaque OVNI reprend au début de la boucle
   resetDance() {
     this.danceTime = 0;
     this.spots.length = 0;
-    this.recent.length = 0;
-    for (const entry of this.ufos) {
-      entry.step = 0;
+    this.ufos.forEach((entry, index) => {
+      this.setStep(entry, index, 0);
       entry.spot = null;
       entry.placed = false;
-    }
-    // le 1er OVNI scanne tout de suite là où il arrive,
-    // le 2e arrive ailleurs puis file jusqu'à son premier point pendant ce temps
-    const [first, second] = this.ufos;
-    this.retarget(first);
-    first.from.copy(first.to);
-    first.fromHeight = first.toHeight;
-    if (second) {
-      this.retarget(second);
-      second.from.copy(second.to);
-      second.fromHeight = second.toHeight;
-      this.retarget(second);
-    }
-    this.ufos.forEach((entry, index) => {
-      entry.pathLift = this.pathLift(entry, index);
+      entry.hasBase = false;
     });
   }
 
-  // de combien l'arc doit monter pour passer au-dessus du relief entre les deux points
+  // point n° "step" de la boucle pour cet OVNI
+  waypoint(index, step) {
+    const count = this.waypoints.length;
+    const k = (((step + index * SECOND_UFO_OFFSET) % count) + count) % count;
+    return this.waypoints[k];
+  }
+
+  // étape n° "step" : morceau de courbe du point précédent vers le point "step" (étape 0 = déjà sur place)
+  setStep(entry, index, step) {
+    entry.step = step;
+    entry.points =
+      step === 0
+        ? Array(4).fill(this.waypoint(index, 0))
+        : [-2, -1, 0, 1].map((shift) => this.waypoint(index, step + shift));
+    entry.pathLift = this.pathLift(entry, index);
+  }
+
+  // position sur la courbe à l'avancement "travel" (0 → 1) ; y = hauteur de base, sans la bosse
+  pathPoint(entry, travel, out) {
+    const [a, b, c, d] = entry.points;
+    return out.set(
+      catmullRom(a.x, b.x, c.x, d.x, travel),
+      catmullRom(a.height, b.height, c.height, d.height, travel),
+      catmullRom(a.z, b.z, c.z, d.z, travel),
+    );
+  }
+
+  // de combien la courbe doit monter au milieu du trajet pour passer au-dessus du relief
   pathLift(entry, index) {
-    const side = index % 2 === 0 ? 1 : -1;
+    const [, from, to] = entry.points;
+    if (from === to) return 0;
     const margin = (PATH_LIFT + index * ALTITUDE_STEP) * this.ufoScale;
-    const dx = entry.to.x - entry.from.x;
-    const dz = entry.to.y - entry.from.y;
-    let lift = margin * 0.5; // toujours un petit arc, même entre deux points bas
-    for (let sample = 1; sample < 12; sample++) {
-      const move = sample / 12;
-      const travel = easeInOutSine(move);
-      const curve = Math.sin(Math.PI * travel) * ARC * side;
-      const ground = this.mountain.heightAt(
-        entry.from.x + dx * travel - dz * curve,
-        entry.from.y + dz * travel + dx * curve,
-      );
-      const base = lerp(entry.fromHeight, entry.toHeight, travel);
-      lift = Math.max(
-        lift,
-        (ground + margin - base) / Math.sin(Math.PI * move) ** 0.7,
-      );
+    const point = new THREE.Vector3();
+    let lift = margin * 0.5; // toujours une petite bosse, même entre deux points bas
+    for (let sample = 1; sample < 24; sample++) {
+      const travel = sample / 24;
+      this.pathPoint(entry, travel, point);
+      const ground = this.groundUnder(point.x, point.z);
+      const shape = Math.max(liftShape(travel), 0.05);
+      lift = Math.max(lift, (ground - point.y) / shape + margin);
     }
     return lift;
   }
 
-  // hauteur de scan au hasard, au-dessus du sol le plus haut autour du point
-  scanHeight(point) {
-    let ground = this.mountain.heightAt(point.x, point.y);
-    for (let index = 0; index < 8; index++) {
-      const angle = (index / 8) * Math.PI * 2;
-      ground = Math.max(
-        ground,
-        this.mountain.heightAt(
-          point.x + Math.cos(angle) * GROUND_SAMPLE_RADIUS,
-          point.y + Math.sin(angle) * GROUND_SAMPLE_RADIUS,
-        ),
-      );
-    }
-    return ground + randFloat(SCAN_HEIGHT_MIN, SCAN_HEIGHT_MAX) * this.ufoScale;
-  }
-
-  // choisit un point loin des autres OVNIs et des derniers endroits scannés
-  // garde l'OVNI au-dessus de la zone rouge (freine contre le bord au lieu de sortir)
-  keepInside(body, velocity) {
-    const { xMin, xMax, zMin, zMax } = this.bounds;
-    const margin = EDGE_MARGIN * this.ufoScale;
-    const x = clamp(body.x, xMin + margin, xMax - margin);
-    const z = clamp(body.z, zMin + margin, zMax - margin);
-    if (x !== body.x) velocity.x = 0;
-    if (z !== body.z) velocity.z = 0;
-    body.x = x;
-    body.z = z;
-  }
-
-  // écart minimum entre les deux OVNIs à l'écran (unités du projet, vue de la caméra)
-  screenGap() {
-    return MIN_GAP * UFO_WIDTH * this.ufoScale;
-  }
-
-  // position vue par la caméra (x = gauche/droite, y = haut/bas à l'écran)
-  toScreen(x, y, z, out) {
-    out.set(x + this.origin.x, y + this.origin.y, z + this.origin.z);
-    if (this.camera) out.applyMatrix4(this.camera.matrixWorldInverse);
-    else out.set(out.x, out.z, 0);
-    return out;
-  }
-
-  screenDistance(ax, ay, az, bx, by, bz) {
-    this.toScreen(ax, ay, az, screenA);
-    this.toScreen(bx, by, bz, screenB);
-    return Math.hypot(screenA.x - screenB.x, screenA.y - screenB.y);
-  }
-
-  // poussée (dans l'espace 3D) qui écarte "body" de "other" à l'écran, ou null s'ils ne se touchent pas
-  screenPush(body, other) {
-    const gap = this.screenGap();
-    this.toScreen(body.x, body.y, body.z, screenA);
-    this.toScreen(other.x, other.y, other.z, screenB);
-    let sx = screenA.x - screenB.x;
-    let sy = screenA.y - screenB.y;
-    const distance = Math.hypot(sx, sy);
-    if (distance >= gap) return null;
-    if (distance < 1e-4) {
-      sx = 1;
-      sy = 0;
-    } else {
-      sx /= distance;
-      sy /= distance;
-    }
-    // reconvertit la direction écran en direction 3D (axes droite / haut de la caméra)
-    const strength = 1 - distance / gap;
-    if (this.camera) {
-      cameraRight.setFromMatrixColumn(this.camera.matrixWorld, 0);
-      cameraUp.setFromMatrixColumn(this.camera.matrixWorld, 1);
-    } else {
-      cameraRight.set(1, 0, 0);
-      cameraUp.set(0, 0, 1);
-    }
-    return pushVector
-      .copy(cameraRight)
-      .multiplyScalar(sx)
-      .addScaledVector(cameraUp, sy)
-      .multiplyScalar(strength);
-  }
-
-  // choisit le prochain point de scan et sa hauteur
-  retarget(entry) {
-    const next = this.pickTarget(entry);
-    entry.to.copy(next.point);
-    entry.toHeight = next.height;
-  }
-
-  pickTarget(entry) {
-    const avoid = [entry.to, ...this.recent];
-    for (const other of this.ufos) {
-      if (other !== entry) avoid.push(other.to, other.from);
-    }
-    const { xMin, xMax, zMin, zMax } = this.area;
-    let best = null;
-    let bestScore = -Infinity;
-    for (let tries = 0; tries < TARGET_CANDIDATES; tries++) {
-      const x = randFloat(xMin, xMax);
-      const z = randFloat(zMin, zMax);
-      let nearest = Infinity;
-      for (const point of avoid) {
-        nearest = Math.min(nearest, Math.hypot(point.x - x, point.y - z));
-      }
-      // évite les endroits où il serait devant / derrière l'autre OVNI vu par la caméra
-      const height = this.scanHeight(new THREE.Vector2(x, z));
-      // ... ni en passant devant / derrière lui pendant le trajet
-      let hidden = false;
-      for (const other of this.ufos) {
-        if (other === entry) continue;
-        for (let sample = 0; sample <= 8 && !hidden; sample++) {
-          const travel = sample / 8;
-          const px = lerp(entry.to.x, x, travel);
-          const pz = lerp(entry.to.y, z, travel);
-          const py = lerp(entry.toHeight, height, travel);
-          hidden =
-            this.screenDistance(
-              px,
-              py,
-              pz,
-              other.to.x,
-              other.toHeight,
-              other.to.y,
-            ) <
-            this.screenGap() * (sample === 8 ? 1.4 : 1.1);
-        }
-      }
-      const score = nearest * randFloat(0.75, 1) * (hidden ? 0.01 : 1);
-      if (score > bestScore) {
-        bestScore = score;
-        best = { point: new THREE.Vector2(x, z), height }; // (pas "vector.height" : c'est un alias de y dans Three.js)
+  // relief le plus haut sous tout le disque de l'OVNI (centre + deux cercles autour)
+  groundUnder(x, z) {
+    const radius = CLEARANCE_RADIUS * UFO_WIDTH * this.ufoScale;
+    let ground = this.mountain.heightAt(x, z) ?? 0;
+    for (const ring of [0.5, 1]) {
+      for (let index = 0; index < 12; index++) {
+        const angle = (index / 12) * Math.PI * 2;
+        ground = Math.max(
+          ground,
+          this.mountain.heightAt(
+            x + Math.cos(angle) * radius * ring,
+            z + Math.sin(angle) * radius * ring,
+          ) ?? 0,
+        );
       }
     }
-    return best;
+    return ground;
   }
 
   // nouveau cercle de lignes (remplace le plus effacé s'il n'y a plus de place)
@@ -400,8 +295,6 @@ export default class AnimRed {
       );
       this.spots[this.spots.indexOf(faintest)] = spot;
     }
-    this.recent.push(new THREE.Vector2(x, z));
-    if (this.recent.length > RECENT_COUNT) this.recent.shift();
     return spot;
   }
 
@@ -428,17 +321,12 @@ export default class AnimRed {
     this.ufos.forEach((entry, index) => {
       const { ufo, bank, previous } = entry;
       const phase = (index * Math.PI * 2) / UFO_COUNT;
-      const side = index % 2 === 0 ? 1 : -1;
 
-      // --- où en est cet OVNI dans sa danse ---
+      // --- où en est cet OVNI dans sa chorégraphie ---
       const clock = this.danceTime - index * (CYCLE / 2);
       const step = Math.max(Math.floor(clock / CYCLE), 0);
       while (entry.step < step) {
-        entry.step++;
-        entry.from.copy(entry.to);
-        entry.fromHeight = entry.toHeight;
-        this.retarget(entry);
-        entry.pathLift = this.pathLift(entry, index);
+        this.setStep(entry, index, entry.step + 1);
         if (entry.spot) entry.spot.owned = false; // le cercle finit de s'effacer tout seul
         entry.spot = null;
       }
@@ -447,54 +335,40 @@ export default class AnimRed {
       const scanT = clock < 0 ? 0 : segment(local, MOVE_TIME, CYCLE);
       const scanning = clock >= 0 && local >= MOVE_TIME;
 
-      // trajet visé : un arc doux d'un point à l'autre, qui monte juste assez pour passer le relief
-      const travel = easeInOutSine(move);
-      const dx = entry.to.x - entry.from.x;
-      const dz = entry.to.y - entry.from.y;
-      const curve = Math.sin(Math.PI * travel) * ARC * side;
+      // trajet : on avance sur la courbe, vite entre deux points, très lentement pendant le scan
+      const travel =
+        clock < 0
+          ? 0
+          : (1 - CRUISE) * easeInOutSine(move) + CRUISE * (local / CYCLE);
+      const point = this.pathPoint(entry, travel, pathPosition);
       const drift = this.time * 0.6 + phase * 2;
-      const target = entry.target.set(
-        entry.from.x + dx * travel - dz * curve + Math.sin(drift) * DRIFT,
-        lerp(entry.fromHeight, entry.toHeight, travel) +
-          Math.sin(Math.PI * move) ** 0.7 * entry.pathLift,
-        entry.from.y + dz * travel + dx * curve + Math.cos(drift * 1.3) * DRIFT,
-      );
-
-      // l'OVNI suit ce trajet avec de l'inertie
-      const { body, velocity } = entry;
-      if (!entry.placed) {
-        body.copy(target);
-        velocity.set(0, 0, 0);
-      } else {
-        const omega = Math.PI * 2 * FOLLOW_FREQUENCY;
-        const dt = Math.min(delta, 1 / 30);
-        velocity.addScaledVector(
-          offset.subVectors(body, target),
-          -omega * omega * dt,
-        );
-        velocity.multiplyScalar(
-          Math.max(1 - 2 * FOLLOW_DAMPING * omega * dt, 0),
-        );
-        // s'écarte de l'autre OVNI s'ils se chevauchent à l'écran (celui qui scanne bouge peu)
-        const other = this.ufos[(index + 1) % this.ufos.length];
-        if (other !== entry && other.placed) {
-          const push = this.screenPush(body, other.body);
-          if (push)
-            velocity.addScaledVector(
-              push,
-              SEPARATION * dt * (scanning ? 0.15 : 1),
-            );
+      const margin = EDGE_MARGIN * this.ufoScale;
+      const { xMin, xMax, zMin, zMax } = this.bounds;
+      let x = clamp(point.x + Math.sin(drift) * DRIFT, xMin + margin, xMax - margin);
+      let z = clamp(point.z + Math.cos(drift * 1.3) * DRIFT, zMin + margin, zMax - margin);
+      // --- écartement : si un autre OVNI est trop proche, chacun s'éloigne de la moitié ---
+      entry.base.set(x, z);
+      entry.hasBase = true;
+      const minDistance = SEPARATION * this.ufoScale;
+      for (const other of this.ufos) {
+        if (other === entry || !other.hasBase) continue;
+        let dx = x - other.base.x;
+        let dz = z - other.base.y;
+        let distance = Math.hypot(dx, dz);
+        if (distance >= minDistance) continue;
+        if (distance < 1e-5) {
+          // pile au même endroit : on choisit une direction fixe selon l'OVNI
+          dx = index === 0 ? 1 : -1;
+          dz = 0;
+          distance = 1;
         }
-        body.addScaledVector(velocity, dt);
-        this.keepInside(body, velocity);
+        // poussée douce : nulle à minDistance, maximale quand ils se touchent
+        const overlap = 1 - Math.hypot(x - other.base.x, z - other.base.y) / minDistance;
+        const push = 0.5 * minDistance * overlap * overlap;
+        x = clamp(x + (dx / distance) * push, xMin + margin, xMax - margin);
+        z = clamp(z + (dz / distance) * push, zMin + margin, zMax - margin);
       }
-      let x = body.x;
-      let z = body.z;
-      // jamais dans la montagne
-      const height = Math.max(
-        body.y,
-        this.mountain.heightAt(x, z) + SCAN_HEIGHT_MIN * 0.8 * this.ufoScale,
-      );
+      const height = point.y + liftShape(travel) * entry.pathLift;
 
       // --- arrivée depuis le bord de la montagne ---
       const start = index * ARRIVAL_STAGGER;
@@ -508,12 +382,19 @@ export default class AnimRed {
       const away = (1 - approach) * this.entryDistance;
       x += entryX * away;
       z += entryZ * away;
+      // flottement irrégulier : deux vagues qui ne tombent jamais pareil
       const hover =
-        Math.sin(this.time * BOB_SPEED + phase) *
+        ((Math.sin(this.time * BOB_SPEED + phase) +
+          0.45 * Math.sin(this.time * BOB_SPEED * 1.73 + phase * 3)) /
+          1.45) *
         BOB_HEIGHT *
         this.ufoScale *
         descent;
-      const y = height + (1 - descent) * this.ufoScale * DESCENT_RATIO + hover;
+      // jamais dans la montagne : on vérifie sous tout le disque, à la position finale
+      const y = Math.max(
+        height + (1 - descent) * this.ufoScale * DESCENT_RATIO + hover,
+        this.groundUnder(x, z) + MIN_CLEARANCE * this.ufoScale,
+      );
 
       const group = ufo.group;
       group.visible = progress > 0 && arrival > 0;
@@ -522,22 +403,27 @@ export default class AnimRed {
         this.ufoScale *
           Math.max(easeOutBack(segment(arrival, 0, 0.3), 2.2), 0.001),
       );
+      // penche dans le sens de la marche, et plus fort quand il accélère ou freine
+      const { velocity } = entry;
       if (entry.placed && delta > 0) {
         const vx = (x - previous.x) / delta;
         const vz = (z - previous.z) / delta;
+        const ax = clamp((vx - velocity.x) / Math.max(delta, 1 / 60), -20, 20);
+        const az = clamp((vz - velocity.y) / Math.max(delta, 1 / 60), -20, 20);
+        velocity.set(vx, vz);
         bank.x = damp(
           bank.x,
-          clamp(vz * BANK, -BANK_LIMIT, BANK_LIMIT),
+          clamp(vz * BANK + az * BANK_ACCEL, -BANK_LIMIT, BANK_LIMIT),
           BANK_RESPONSE,
           delta,
         );
         bank.y = damp(
           bank.y,
-          clamp(-vx * BANK, -BANK_LIMIT, BANK_LIMIT),
+          clamp(-vx * BANK - ax * BANK_ACCEL, -BANK_LIMIT, BANK_LIMIT),
           BANK_RESPONSE,
           delta,
         );
-      }
+      } else velocity.set(0, 0);
       previous.set(x, y, z);
       entry.placed = group.visible;
       if (!group.visible) bank.set(0, 0);
@@ -664,18 +550,20 @@ export default class AnimRed {
   }
 }
 
-function sectionPeak(mountain, { xMin, xMax, zMin, zMax }) {
-  const columns = Math.ceil((xMax - xMin) / HEIGHT_SAMPLE_STEP);
-  const rows = Math.ceil((zMax - zMin) / HEIGHT_SAMPLE_STEP);
-  let peak = -Infinity;
-  for (let row = 0; row <= rows; row++) {
-    const z = lerp(zMin, zMax, row / rows);
-    for (let column = 0; column <= columns; column++) {
-      const x = lerp(xMin, xMax, column / columns);
-      peak = Math.max(peak, mountain.heightAt(x, z));
-    }
-  }
-  return peak;
+// courbe douce qui passe par b et c (a et d servent à garder la même direction avant et après)
+function catmullRom(a, b, c, d, t) {
+  return (
+    0.5 *
+    (2 * b +
+      (c - a) * t +
+      (2 * a - 5 * b + 4 * c - d) * t * t +
+      (3 * b - a - 3 * c + d) * t * t * t)
+  );
+}
+
+// bosse de hauteur pendant le trajet : 0 aux points, 1 au milieu, sans à-coup au départ ni à l'arrivée
+function liftShape(travel) {
+  return Math.sin(Math.PI * travel) ** 2;
 }
 
 function applyContours(material, uniforms) {
