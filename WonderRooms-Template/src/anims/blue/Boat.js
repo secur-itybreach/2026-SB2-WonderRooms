@@ -5,6 +5,12 @@ import { easeInQuad, smootherstep } from "../shared/Motion.js";
 const MODEL_URL = new URL("./assets/bateau.glb", import.meta.url).href;
 const { clamp, damp, randFloat, randFloatSpread, smoothstep } = THREE.MathUtils;
 const ZERO = new THREE.Vector2();
+const BOAT_SATURATION = 2.37;
+const BOAT_BRIGHTNESS = 1.63;
+const RIDE_BEHIND = 0.55;
+const RIDE_SHORE_GAP = 1.5;
+const RIDE_EASE = 1.2;
+const hsl = { h: 0, s: 0, l: 0 };
 
 export default class Boat {
   constructor({ water, length = 0.64, speed = 0.14, turnRate = 0.3, draft = 0.08 }) {
@@ -42,6 +48,8 @@ export default class Boat {
     this.halfAlong = Math.max(...corners.map((corner) => corner.dot(water.dir)));
     this.halfAcross = Math.max(...corners.map((corner) => corner.dot(water.side)));
 
+    this.materials = new Map();
+
     new GLTFLoader().load(MODEL_URL, (gltf) => {
       if (this.disposed) return;
       const model = gltf.scene;
@@ -56,7 +64,11 @@ export default class Boat {
         if (!child.isMesh) return;
         child.castShadow = true;
         child.receiveShadow = true;
+        for (const material of [child.material].flat()) {
+          if (material.color && !this.materials.has(material)) this.materials.set(material, material.color.clone());
+        }
       });
+      this.applyColors();
       const pivot = new THREE.Group();
       pivot.rotation.y = Math.PI;
       pivot.add(model);
@@ -103,13 +115,14 @@ export default class Boat {
     this.path ??= this.buildPath();
     if (progress < 0.5) {
       const reach = Math.max(0, this.halfAcross - this.length);
-      for (let attempt = 0; attempt < 20; attempt++) {
+      for (let attempt = 0; attempt < 40; attempt++) {
         const lane = randFloatSpread(2 * reach);
-        const release = randFloat(-0.25, 0.3) * this.halfAlong;
-        if (!this.inWater(this.lanePoint(lane, release))) continue;
+        let release = this.halfAlong;
+        while (release > -this.halfAlong && !this.inWater(this.lanePoint(lane, release))) release -= 0.02;
+        release -= this.length * RIDE_SHORE_GAP;
         let start = -this.halfAlong;
         while (start < release && !this.inside(this.lanePoint(lane, start))) start += 0.02;
-        if (release - start < this.length) continue;
+        if (release - start < this.length * 2) continue;
         this.ride = { lane, start, release };
         this.heading.copy(this.water.dir);
         this.state = "riding";
@@ -136,9 +149,12 @@ export default class Boat {
     const { lane, start, release } = this.ride;
     const base = this.lanePoint(lane, 0);
     const { origin, uniforms } = this.water;
-    const crest = this.water.behind(base.x + origin.x, base.y + origin.z) - uniforms.uFace.value * 0.6;
+    const crest = this.water.behind(base.x + origin.x, base.y + origin.z) - uniforms.uFace.value - this.length * RIDE_BEHIND;
     if (crest < start) return false;
-    this.position.copy(this.lanePoint(lane, Math.min(crest, release)));
+    const brake = this.length * RIDE_EASE;
+    const over = crest - (release - brake);
+    const along = over <= 0 ? crest : release - brake * Math.exp(-over / brake);
+    this.position.copy(this.lanePoint(lane, along));
     if (crest > release + this.length * 2) this.state = "roaming";
     return true;
   }
@@ -167,8 +183,30 @@ export default class Boat {
     this.velocity = damp(this.velocity, sink > 0 ? 0 : cruise, 1.2, delta);
     const next = this.position.clone().addScaledVector(this.heading, this.velocity * delta);
     if (this.inWater(next)) this.position.copy(next);
-    else this.velocity *= 0.5;
+    else {
+      this.velocity *= 0.5;
+      const away = this.waterMiddle().clone().sub(this.position);
+      const turn = Math.atan2(this.heading.x * away.y - this.heading.y * away.x, this.heading.dot(away));
+      this.heading.rotateAround(ZERO, clamp(turn, -1, 1) * Math.min(1, delta * 3));
+      this.yawRate = 0;
+    }
     return true;
+  }
+
+  waterMiddle() {
+    if (!this.middle) {
+      this.path ??= this.buildPath();
+      this.middle = this.path ? new THREE.Vector2() : this.center.clone();
+      if (this.path) {
+        const point = new THREE.Vector3();
+        for (let i = 0; i < 16; i++) {
+          this.path.getPointAt(i / 16, point);
+          this.middle.x += point.x / 16;
+          this.middle.y += point.z / 16;
+        }
+      }
+    }
+    return this.middle;
   }
 
   pathTarget() {
@@ -287,6 +325,18 @@ export default class Boat {
       if (this.inWater(point)) return point;
     }
     return null;
+  }
+
+  applyColors() {
+    for (const [material, original] of this.materials) {
+      original.getHSL(hsl, THREE.SRGBColorSpace);
+      material.color.setHSL(
+        hsl.h,
+        clamp(hsl.s * BOAT_SATURATION, 0, 1),
+        clamp(hsl.l * BOAT_BRIGHTNESS, 0, 1),
+        THREE.SRGBColorSpace,
+      );
+    }
   }
 
   dispose() {

@@ -11,6 +11,7 @@ export default class CakeCap {
     const uvs = [];
     const reaches = [];
     const indices = [];
+    const fullIndices = [];
     const stride = steps + 1;
     const above = [];
     for (let row = 0; row <= steps; row++) {
@@ -36,6 +37,7 @@ export default class CakeCap {
         const b = a + 1;
         const c = a + stride;
         const d = c + 1;
+        fullIndices.push(a, c, b, b, c, d);
         if (Math.max(above[a], above[b], above[c], above[d]) > 0) indices.push(a, c, b, b, c, d);
       }
     }
@@ -46,9 +48,13 @@ export default class CakeCap {
     geometry.setAttribute("reach", new THREE.Float32BufferAttribute(reaches, 1));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
+    const baseGeometry = geometry.clone();
+    baseGeometry.setIndex(fullIndices);
+    baseGeometry.computeVertexNormals();
     const underside = geometry.clone();
     underside.setIndex(indices.slice().reverse());
     underside.computeVertexNormals();
+    geometry.dispose();
 
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 512;
@@ -83,7 +89,8 @@ ${shader.fragmentShader}`
         `);
     };
 
-    this.top = new THREE.Mesh(geometry, this.material);
+    this.baseMaterial = new THREE.MeshStandardMaterial({ map: this.texture, roughness: 0.85 });
+    this.top = new THREE.Mesh(baseGeometry, this.baseMaterial);
     this.top.name = "CakeCap";
     this.top.receiveShadow = true;
     this.underside = new THREE.Mesh(underside, this.material);
@@ -98,5 +105,6 @@ ${shader.fragmentShader}`
     }
     this.texture.dispose();
     this.material.dispose();
+    this.baseMaterial.dispose();
   }
 }
