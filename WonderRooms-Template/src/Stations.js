@@ -1,4 +1,4 @@
-import Button3D from "./Button3D.js";
+import TableButton from "./TableButton.js";
 import AnimOrange from "./anims/orange/AnimOrange.js";
 import AnimRed from "./anims/red/AnimRed.js";
 import AnimGreen from "./anims/green/AnimGreen.js";
@@ -6,38 +6,30 @@ import AnimBlack from "./anims/black/AnimBlack.js";
 import AnimBlue from "./anims/blue/AnimBlue.js";
 import AnimPink from "./anims/pink/AnimPink.js";
 
-const rowsZ = [-2.75, 0, 2.75];
-const buttonX = 5.6;
-
 const configs = [
-  { id: "orange", color: "#e88b35", side: -1, row: 0, Anim: AnimOrange },
-  { id: "red", color: "#e04848", side: -1, row: 1, Anim: AnimRed },
-  { id: "green", color: "#7ec96a", side: -1, row: 2, Anim: AnimGreen },
-  { id: "black", color: "#14161b", side: 1, row: 0, Anim: AnimBlack },
-  { id: "blue", color: "#3a86e8", side: 1, row: 1, Anim: AnimBlue },
-  { id: "pink", color: "#f078a8", side: 1, row: 2, Anim: AnimPink },
+  { id: "orange", model: "Orange", color: "#e88b35", side: -1, row: 0, Anim: AnimOrange },
+  { id: "red", model: "Red", color: "#e04848", side: -1, row: 1, Anim: AnimRed },
+  { id: "green", model: "Green", color: "#7ec96a", side: -1, row: 2, Anim: AnimGreen },
+  { id: "black", model: "BlackWhite", color: "#14161b", side: 1, row: 0, Anim: AnimBlack },
+  { id: "blue", model: "Blue", color: "#3a86e8", side: 1, row: 1, Anim: AnimBlue },
+  { id: "pink", model: "Pink", color: "#f078a8", side: 1, row: 2, Anim: AnimPink },
 ];
 
 export default class Stations {
-  constructor({ scene, camera, domElement, thickness }) {
-    const buttonSize = 1.15;
+  constructor({ scene, table, camera, domElement }) {
+    this.domElement = domElement;
+    this.defaultCursor = domElement.style.cursor;
     this.scene = scene;
     this.camera = camera;
     this.items = configs.map((config) => {
-      const button = new Button3D({
-        size: buttonSize,
-        height: thickness,
-        baseY: -thickness,
+      const button = new TableButton({
+        name: config.model,
+        parent: table.group,
         mode: "toggle",
         color: config.color,
         camera,
         domElement,
       });
-      button.mesh.castShadow = true;
-      button.mesh.receiveShadow = true;
-      button.mesh.position.x = config.side * buttonX;
-      button.mesh.position.z = rowsZ[config.row];
-      scene.add(button.mesh);
       return { ...config, button, playing: false };
     });
   }
@@ -72,10 +64,12 @@ export default class Stations {
   }
 
   update(delta) {
+    let hovered = false;
     for (const station of this.items) {
-      station.button.update();
+      if (station.button.update()) hovered = true;
       station.anim.update(delta);
     }
+    this.domElement.style.cursor = hovered ? "pointer" : this.defaultCursor;
   }
 
   dispose() {
@@ -83,5 +77,6 @@ export default class Stations {
       station.anim.dispose();
       station.button.dispose();
     }
+    this.domElement.style.cursor = this.defaultCursor;
   }
 }
