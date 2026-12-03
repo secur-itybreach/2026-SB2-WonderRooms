@@ -3,7 +3,8 @@ import GUI from "three/addons/libs/lil-gui.module.min.js";
 import BlackHole from "./BlackHole.js";
 import TerrainShards from "./TerrainShards.js";
 import TerrainWall from "../shared/TerrainWall.js";
-import { Timeline, bump, easeInCubic, easeInQuad, easeOutBack, easeOutCubic, segment } from "../shared/Motion.js";
+import { createLens, removeLens } from "../../Lensing.js";
+import { Timeline, bump, easeInCubic, easeInOutSine, easeInQuad, easeOutBack, easeOutCubic, segment } from "../shared/Motion.js";
 
 const DURATION_IN = 5.5;
 const DURATION_OUT = 4.2;
@@ -22,8 +23,21 @@ const DUST_COUNT = 110;
 const DUST_COLORS = [0xffffff, 0x000000, 0xd9d9d9, 0x111111, 0xffffff, 0x000000];
 const HOLE_HEIGHT = 0;
 const HEIGHT_STORAGE_KEY = "blackHoleHeight";
-const DUST_SCALE = 4;
+const DUST_SCALE = 3.65;
 const DUST_SCALE_STORAGE_KEY = "blackHoleDustScale";
+const HORIZON_RADIUS = 0.28;
+const LENS_STRENGTH = 1.2;
+const LENS_REACH = 4;
+const LENS_SWIRL = 0.6;
+const LENS_FADE = 0.06;
+const CALM_SPIN = 0.24;
+const CALM_DUST = 0.16;
+const CALM_RING = 0.76;
+const CALM_SPEED = 3.3;
+const CALM_HALO_SIZE = 1;
+const CALM_HALO_STRENGTH = 0.3;
+const CALM_STORAGE_KEY = "blackHoleCalm";
+const LENS_STORAGE_KEY = "blackHoleLens";
 const UP = new THREE.Vector3(0, 1, 0);
 const { clamp, lerp } = THREE.MathUtils;
 
@@ -42,6 +56,8 @@ export default class AnimBlack {
     this.progress = 0;
     this.time = 0;
     this.spin = 0;
+    this.calm = 0;
+    this.calmSettings = { dust: CALM_DUST, spin: CALM_SPIN, ring: CALM_RING, speed: CALM_SPEED, haloSize: CALM_HALO_SIZE, haloStrength: CALM_HALO_STRENGTH, force: false };
     this.maskProgress = { value: 0 };
     this.shardTransform = new THREE.Object3D();
     this.dustTransform = new THREE.Object3D();
@@ -71,6 +87,9 @@ export default class AnimBlack {
       this.hole.group.scale.setScalar(this.size * 0.7);
       this.hole.setSize(0);
       mountain.group.add(this.hole.group);
+      this.lens = createLens();
+      this.lensSettings = { strength: LENS_STRENGTH, reach: LENS_REACH, swirl: LENS_SWIRL };
+      this.lensScale = new THREE.Vector3();
       this.prepareDust();
       this.setHeight(HOLE_HEIGHT);
       this.prepareTerrain();
@@ -90,13 +109,48 @@ export default class AnimBlack {
       if (Number.isFinite(saved)) this.setHeight(saved);
       const savedScale = parseFloat(localStorage.getItem(DUST_SCALE_STORAGE_KEY));
       if (Number.isFinite(savedScale)) this.dustScale = savedScale;
+      const savedLens = JSON.parse(localStorage.getItem(LENS_STORAGE_KEY) ?? "null");
+      if (savedLens) {
+        for (const key of ["strength", "reach", "swirl"]) {
+          if (Number.isFinite(savedLens[key])) this.lensSettings[key] = savedLens[key];
+        }
+      }
     } catch {}
+    try {
+      const savedCalm = JSON.parse(localStorage.getItem(CALM_STORAGE_KEY) ?? "null");
+      if (savedCalm) {
+        for (const key of ["dust", "spin", "ring", "speed", "haloSize", "haloStrength"]) {
+          if (Number.isFinite(savedCalm[key])) this.calmSettings[key] = savedCalm[key];
+        }
+      }
+    } catch {}
+    const saveCalm = () => {
+      try {
+        const { dust, spin, ring, speed, haloSize, haloStrength } = this.calmSettings;
+        localStorage.setItem(CALM_STORAGE_KEY, JSON.stringify({ dust, spin, ring, speed, haloSize, haloStrength }));
+      } catch {}
+    };
+    const saveLens = () => {
+      try {
+        const { strength, reach, swirl } = this.lensSettings;
+        localStorage.setItem(LENS_STORAGE_KEY, JSON.stringify({ strength, reach, swirl }));
+      } catch {}
+    };
     const settings = {
       height: this.height,
       dustScale: this.dustScale,
       preview: false,
       copy: () => navigator.clipboard?.writeText(
-        `hauteur ${this.height.toFixed(3)} / particules ${this.dustScale.toFixed(2)}`,
+        `hauteur ${this.height.toFixed(3)} / particules ${this.dustScale.toFixed(2)}\n`
+        + `const LENS_STRENGTH = ${this.lensSettings.strength.toFixed(2)};\n`
+        + `const LENS_REACH = ${this.lensSettings.reach.toFixed(1)};\n`
+        + `const LENS_SWIRL = ${this.lensSettings.swirl.toFixed(2)};\n`
+        + `const CALM_SPIN = ${this.calmSettings.spin.toFixed(2)};\n`
+        + `const CALM_DUST = ${this.calmSettings.dust.toFixed(2)};\n`
+        + `const CALM_RING = ${this.calmSettings.ring.toFixed(2)};\n`
+        + `const CALM_SPEED = ${this.calmSettings.speed.toFixed(1)};\n`
+        + `const CALM_HALO_SIZE = ${this.calmSettings.haloSize.toFixed(2)};\n`
+        + `const CALM_HALO_STRENGTH = ${this.calmSettings.haloStrength.toFixed(2)};`,
       ),
     };
     this.gui = new GUI({ title: "Trou noir" });
@@ -112,6 +166,18 @@ export default class AnimBlack {
         localStorage.setItem(DUST_SCALE_STORAGE_KEY, String(scale));
       } catch {}
     });
+    const lensFolder = this.gui.addFolder("Déformation");
+    lensFolder.add(this.lensSettings, "strength", 0, 4, 0.01).name("Force").onChange(saveLens);
+    lensFolder.add(this.lensSettings, "reach", 1.2, 12, 0.1).name("Portée (× taille du trou)").onChange(saveLens);
+    lensFolder.add(this.lensSettings, "swirl", -3, 3, 0.01).name("Tourbillon").onChange(saveLens);
+    const calmFolder = this.gui.addFolder("Après aspiration");
+    calmFolder.add(this.calmSettings, "force").name("Forcer l'état calme");
+    calmFolder.add(this.calmSettings, "dust", 0, 1, 0.01).name("Particules gardées").onChange(saveCalm);
+    calmFolder.add(this.calmSettings, "spin", 0, 1, 0.01).name("Vitesse de rotation").onChange(saveCalm);
+    calmFolder.add(this.calmSettings, "ring", 0.3, 1.2, 0.01).name("Taille de l'anneau").onChange(saveCalm);
+    calmFolder.add(this.calmSettings, "haloSize", 0, 1.2, 0.01).name("Taille du halo").onChange(saveCalm);
+    calmFolder.add(this.calmSettings, "haloStrength", 0, 1, 0.01).name("Intensité du halo").onChange(saveCalm);
+    calmFolder.add(this.calmSettings, "speed", 0.2, 6, 0.1).name("Vitesse de transition").onChange(saveCalm);
     this.gui.add(settings, "preview").name("Activer l'anim").onChange((active) => this.setActive(active));
     this.gui.add(settings, "copy").name("Copier les valeurs");
   }
@@ -132,7 +198,26 @@ export default class AnimBlack {
     const feeding = bump(segment(this.progress, PULL_START, CLOSE_START + 0.05));
     const breathe = 1 + 0.035 * Math.sin(this.time * 4.2) * open;
     this.hole.setSize(open * breathe);
-    this.spin += delta * (SPIN_SPEED + SPIN_BOOST * feeding) * Math.min(open, 1);
+    this.hole.group.getWorldPosition(this.lens.position);
+    const pulling = this.fragments
+      ? segment(this.progress, this.firstDeparture, this.firstDeparture + LENS_FADE)
+        * (1 - segment(this.progress, this.lastArrival - LENS_FADE, this.lastArrival))
+      : 0;
+    const lensAmount = easeInOutSine(pulling);
+    this.lens.strength = this.lensSettings.strength * lensAmount;
+    this.lens.swirl = this.lensSettings.swirl * lensAmount;
+    this.lens.reach = this.lensSettings.reach;
+    this.lens.radius = this.hole.body.visible && lensAmount > 0
+      ? HORIZON_RADIUS * this.hole.body.getWorldScale(this.lensScale).x
+      : 0;
+    const swallowed = this.fragments && this.progress >= this.lastArrival;
+    const calmSettings = this.calmSettings;
+    this.calm = THREE.MathUtils.damp(this.calm, swallowed || calmSettings.force ? 1 : 0, calmSettings.speed, delta);
+    const calm = easeInOutSine(this.calm);
+    this.hole.setRing(lerp(1, calmSettings.ring, calm));
+    this.hole.setDensity(lerp(1, calmSettings.dust, calm));
+    this.hole.setHalo(lerp(1, calmSettings.haloSize, calm), lerp(1, calmSettings.haloStrength, calm));
+    this.spin += delta * (SPIN_SPEED + SPIN_BOOST * feeding) * lerp(1, calmSettings.spin, calm) * Math.min(open, 1);
     this.hole.setSpin(this.spin);
     this.hole.setGlow(0.75 + 0.35 * feeding + 0.25 * Math.sin(this.time * 6.5) * feeding);
     this.hole.group.rotation.set(0.06 * Math.sin(this.time * 0.8), 0, 0.06 * Math.cos(this.time * 0.65));
@@ -159,6 +244,7 @@ export default class AnimBlack {
         reach: lerp(0.65, 0.95, hash(index, 4)),
         height: (hash(index, 5) - 0.5) * 0.22,
         size: lerp(0.005, 0.011, hash(index, 6)),
+        keep: hash(index, 8),
       };
     });
     this.dust.instanceColor.needsUpdate = true;
@@ -182,7 +268,8 @@ export default class AnimBlack {
       const angle = particle.angle + this.spin * 0.6 + fall * Math.PI * 3;
       transform.position.set(Math.cos(angle) * radius, particle.height * (1 - fall), Math.sin(angle) * radius);
       transform.rotation.set(0, -(angle + Math.PI / 2), 0);
-      const scale = particle.size * this.dustScale * amount * bump(phase) * lerp(1.3, 0.7, fall);
+      const density = clamp((lerp(1, this.calmSettings.dust, easeInOutSine(this.calm)) - particle.keep) * 10, 0, 1);
+      const scale = particle.size * this.dustScale * amount * density * bump(phase) * lerp(1.3, 0.7, fall);
       transform.scale.set(scale * lerp(2.5, 5, fall), scale * 0.5, scale * 0.5);
       transform.updateMatrix();
       this.dust.setMatrixAt(index, transform.matrix);
@@ -231,6 +318,7 @@ export default class AnimBlack {
     const departureTimes = this.fragments.map(({ start }) => start);
     this.firstDeparture = Math.min(...departureTimes);
     this.surfaceGone = Math.max(...departureTimes) + DISSOLVE_DURATION;
+    this.lastArrival = Math.max(...departureTimes) + SHARD_TRAVEL;
     this.prepareSurfaceMask(materials);
 
     this.walls = mountain.getSectionEdges(sectionId).filter(({ neighbourId }) => neighbourId !== null)
@@ -371,6 +459,8 @@ export default class AnimBlack {
     this.disposed = true;
     this.gui?.destroy();
     if (this.batch) this.setTerrainDissolving(false);
+    if (this.lens) removeLens(this.lens);
+    this.lens = null;
     this.hole?.dispose();
     this.hole = null;
     if (this.dust) {

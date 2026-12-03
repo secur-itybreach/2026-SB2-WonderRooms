@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
+import { MAX_LENSES, lenses } from "./Lensing.js";
 
 const VIGNETTE = {
   strength: 0.13,
@@ -33,12 +34,35 @@ const fragmentShader = /* glsl */ `
   uniform float halftoneMin;
   uniform float halftoneMax;
   uniform float halftoneScene;
+  uniform int lensCount;
+  uniform vec4 lensShape[${MAX_LENSES}];
+  uniform vec2 lensBend[${MAX_LENSES}];
   varying vec2 vUv;
 
   vec2 rotate(vec2 p, float angle) {
     float c = cos(angle);
     float s = sin(angle);
     return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+  }
+
+  vec2 lensUv(vec2 uv) {
+    vec2 result = uv;
+    vec2 scale = vec2(aspect, 1.0);
+    for (int i = 0; i < ${MAX_LENSES}; i++) {
+      if (i >= lensCount) break;
+      vec4 shape = lensShape[i];
+      float radius = shape.z;
+      float reach = radius * lensBend[i].x;
+      vec2 offset = (uv - shape.xy) * scale;
+      float dist = length(offset);
+      if (radius <= 0.0 || dist <= radius || dist >= reach) continue;
+      float t = (dist - radius) / (reach - radius);
+      float fade = (1.0 - t) * (1.0 - t);
+      float bend = shape.w * radius * 4.0 * t * fade;
+      vec2 direction = rotate(offset / dist, lensBend[i].y * fade);
+      result += (direction * (dist + bend) - offset) / scale;
+    }
+    return clamp(result, 0.0, 1.0);
   }
 
   float edgeDistance(vec2 uv) {
@@ -61,8 +85,9 @@ const fragmentShader = /* glsl */ `
   }
 
   void main() {
-    vec3 color = texture2D(tDiffuse, vUv).rgb;
-    bool isBackground = texture2D(tDepth, vUv).x >= 0.99999;
+    vec2 uv = lensUv(vUv);
+    vec3 color = texture2D(tDiffuse, uv).rgb;
+    bool isBackground = texture2D(tDepth, uv).x >= 0.99999;
 
     if (!isBackground) color = ACESFilmicToneMapping(color);
 
@@ -111,6 +136,9 @@ export default class PostProcess {
         aspect: { value: 1 },
         resolution: { value: new THREE.Vector2(1, 1) },
         pixelRatio: { value: 1 },
+        lensCount: { value: 0 },
+        lensShape: { value: Array.from({ length: MAX_LENSES }, () => new THREE.Vector4()) },
+        lensBend: { value: Array.from({ length: MAX_LENSES }, () => new THREE.Vector2()) },
         ...Object.fromEntries(
           Object.entries({ ...VIGNETTE, ...HALFTONE }).map(([k, v]) => [
             k,
@@ -125,6 +153,29 @@ export default class PostProcess {
       depthWrite: false,
     });
     this.quad = new FullScreenQuad(this.material);
+    this.lensCenter = new THREE.Vector3();
+    this.lensEdge = new THREE.Vector3();
+    this.cameraRight = new THREE.Vector3();
+  }
+
+  updateLenses(camera) {
+    const { uniforms } = this.material;
+    const aspect = uniforms.aspect.value;
+    camera.updateMatrixWorld();
+    this.cameraRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+    let count = 0;
+    for (const lens of lenses) {
+      if (count >= MAX_LENSES) break;
+      if (lens.radius <= 0 || lens.strength === 0 && lens.swirl === 0) continue;
+      const center = this.lensCenter.copy(lens.position).project(camera);
+      if (center.z > 1) continue;
+      const edge = this.lensEdge.copy(lens.position).addScaledVector(this.cameraRight, lens.radius).project(camera);
+      const radius = Math.hypot((edge.x - center.x) * 0.5 * aspect, (edge.y - center.y) * 0.5);
+      uniforms.lensShape.value[count].set(center.x * 0.5 + 0.5, center.y * 0.5 + 0.5, radius, lens.strength);
+      uniforms.lensBend.value[count].set(Math.max(lens.reach, 1.01), lens.swirl);
+      count++;
+    }
+    uniforms.lensCount.value = count;
   }
 
   setSize(width, height) {
@@ -145,6 +196,7 @@ export default class PostProcess {
     renderer.setRenderTarget(this.target);
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
+    this.updateLenses(camera);
     this.quad.render(renderer);
   }
 

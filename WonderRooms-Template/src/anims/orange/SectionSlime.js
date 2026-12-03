@@ -67,10 +67,9 @@ export default class SectionSlime {
       groups.push({ start, count: indices.length - start, material: this.addMaterial(mesh.material, uniforms) });
     }
 
-    const sides = mountain.getSectionMaterials(sectionId).find((material) => material.name === "MountainSides")
-      ?? this.materials[0];
-    this.wallMaterial = this.addMaterial(sides, uniforms);
+    this.wallMaterial = this.addMaterial(mountain.getSectionMaterials(sectionId)[0], uniforms);
     this.wallMaterial.visible = false;
+    this.wallMaterial.clippingPlanes = null;
     const wallStart = indices.length;
     for (const { neighbourId, from, to, normal: outward } of mountain.getSectionEdges(sectionId)) {
       if (neighbourId === null) continue;
@@ -122,6 +121,7 @@ export default class SectionSlime {
     this.skinMaterial = skin();
     this.wallSkinMaterial = skin();
     this.wallSkinMaterial.visible = false;
+    this.wallSkinMaterial.clippingPlanes = null;
     this.skin = new THREE.Mesh(geometry, groups.map(({ material }) =>
       (material === this.wallMaterial ? this.wallSkinMaterial : this.skinMaterial)));
     this.skin.name = "SectionSlimeDepth";

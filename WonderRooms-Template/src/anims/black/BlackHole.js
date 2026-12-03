@@ -1,6 +1,7 @@
 import * as THREE from "three";
 
 const RING_DUST_COUNT = 80;
+const { clamp } = THREE.MathUtils;
 
 function random(index, salt) {
   const value = Math.sin(index * 12.9898 + salt * 78.233) * 43758.5453;
@@ -123,9 +124,14 @@ export default class BlackHole {
       lift: (random(index, 3) - 0.5) * 0.02,
       size: 0.004 + 0.008 * random(index, 4),
       stretch: 2 + 3 * random(index, 5),
+      keep: random(index, 6),
     }));
+    this.density = 1;
+    this.haloSize = 1;
+    this.haloStrength = 1;
     this.ringDustTransform = new THREE.Object3D();
     tilt.add(this.ringDust);
+    this.tilt = tilt;
 
     this.glow = new THREE.Mesh(
       new THREE.PlaneGeometry(1.9, 1.9),
@@ -162,9 +168,22 @@ export default class BlackHole {
 
   setGlow(t) {
     const amount = Math.max(t, 0);
-    this.glow.material.opacity = Math.min(0.8 * amount, 1);
-    this.glow.scale.setScalar(0.75 + 0.25 * amount);
+    this.glow.material.opacity = Math.min(0.8 * amount, 1) * this.haloStrength;
+    this.glow.scale.setScalar((0.75 + 0.25 * amount) * this.haloSize);
     this.disc.material.emissiveIntensity = 1.6 * (0.7 + 0.3 * amount);
+  }
+
+  setRing(scale) {
+    this.tilt.scale.setScalar(scale);
+  }
+
+  setHalo(size, strength) {
+    this.haloSize = size;
+    this.haloStrength = strength;
+  }
+
+  setDensity(fraction) {
+    this.density = fraction;
   }
 
   setSpin(angle) {
@@ -174,7 +193,8 @@ export default class BlackHole {
       const orbit = particle.angle + angle * (0.45 / particle.radius) ** 1.5;
       transform.position.set(Math.cos(orbit) * particle.radius, Math.sin(orbit) * particle.radius, particle.lift);
       transform.rotation.set(0, 0, orbit + Math.PI / 2);
-      transform.scale.set(particle.size * particle.stretch, particle.size, particle.size);
+      const size = particle.size * clamp((this.density - particle.keep) * 10, 0, 1);
+      transform.scale.set(size * particle.stretch, size, size);
       transform.updateMatrix();
       this.ringDust.setMatrixAt(index, transform.matrix);
     });
