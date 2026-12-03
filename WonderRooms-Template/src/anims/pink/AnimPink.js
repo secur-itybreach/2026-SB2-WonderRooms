@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import CakeCap from "./CakeCap.js";
+import CakeInside from "./CakeInside.js";
 import Candle from "./Candle.js";
 import Icing from "./Icing.js";
 import Knife from "./Knife.js";
@@ -71,11 +72,12 @@ export default class AnimPink {
     this.offset = new THREE.Vector3();
     this.relative = new THREE.Vector3();
     this.walls = [];
+    this.insides = [];
     this.worldDelta = new THREE.Matrix4();
     this.normalMatrix = new THREE.Matrix3();
     this.projectedCorner = new THREE.Vector3();
 
-    Promise.all([mountain.ready, table?.ready, Knife.load(), Spatula.load()]).then(() => {
+    Promise.all([mountain.ready, table?.ready, Knife.load(), Spatula.load(), CakeInside.load()]).then(() => {
       if (this.disposed) return;
       const section = mountain.getSectionGroup(sectionId);
       const bounds = mountain.getSectionBounds(sectionId);
@@ -114,6 +116,7 @@ export default class AnimPink {
       this.knife.group.rotation.order = "YXZ";
       this.knifeScale = new THREE.Vector3().setScalar(this.size * KNIFE_SIZE);
       this.knife.group.visible = false;
+      this.cakeInside = new CakeInside(mountain.sourceMatrix);
 
       this.camera = camera;
       camera.updateWorldMatrix(true, false);
@@ -417,29 +420,34 @@ export default class AnimPink {
   addCut() {
     this.staticBottom.visible = true;
     this.cap = new CakeCap(this.bounds, this.heightAt, this.cutY, CAP_STEPS);
-    this.mountain.group.add(this.cap.top, this.cap.underside);
+    const cutTop = this.cakeInside.bottom(this.bounds, this.cutY);
+    this.mountain.group.add(cutTop, this.cap.underside);
     this.section.attach(this.cap.underside);
+    this.insides.push(cutTop);
     for (const { material, cut } of this.clipSets) material.clippingPlanes = cut;
 
     this.wallMaterial = createCakeSideMaterial();
     for (const { from, to, normal, neighbourId } of this.cuts) {
+      const wall = new TerrainWall({
+        heightAt: this.heightAt,
+        from,
+        to,
+        normal,
+        samples: CAP_STEPS,
+        bottom: this.cutY,
+        topBand: TOP_BAND,
+        material: this.wallMaterial,
+      });
+      this.mountain.group.add(wall.mesh);
+      this.section.attach(wall.mesh);
+      this.walls.push(wall);
+
       const neighbour = this.mountain.getSectionGroup(neighbourId);
-      for (const [parent, direction] of [[this.section, normal], [neighbour, { x: -normal.x, z: -normal.z }]]) {
-        if (!parent) continue;
-        const wall = new TerrainWall({
-          heightAt: this.heightAt,
-          from,
-          to,
-          normal: direction,
-          samples: CAP_STEPS,
-          bottom: parent === this.section ? this.cutY : Math.min(this.cutY, 0),
-          topBand: TOP_BAND,
-          material: this.wallMaterial,
-        });
-        this.mountain.group.add(wall.mesh);
-        parent.attach(wall.mesh);
-        this.walls.push(wall);
-      }
+      if (!neighbour) continue;
+      const side = this.cakeInside.side(from, to);
+      this.mountain.group.add(side);
+      neighbour.attach(side);
+      this.insides.push(side);
     }
   }
 
@@ -450,6 +458,11 @@ export default class AnimPink {
     this.cap.dispose();
     this.cap = null;
     for (const wall of this.walls) wall.dispose();
+    for (const mesh of this.insides) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+    }
+    this.insides = [];
     this.wallMaterial[0].userData.dispose();
     this.wallMaterial = null;
     this.walls = [];
@@ -559,6 +572,7 @@ export default class AnimPink {
     this.timeline.value = 0;
     this.moveSlice();
     this.removeCut();
+    this.cakeInside.dispose();
     this.icing.dispose();
     for (const { source, original, clones } of this.materialOverrides) {
       source.material = original;
