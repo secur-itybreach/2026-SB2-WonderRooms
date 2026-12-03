@@ -63,7 +63,7 @@ const RING_LIFT = 0.012;
 
 // --- LIGNES SUR LA MONTAGNE : un cercle de lignes apparaît sous chaque scan puis disparaît ---
 const SPOT_COUNT = 4; // nombre de cercles en même temps (un par OVNI + ceux qui s'effacent)
-const SPOT_SIZE = 1.3; // taille du cercle par rapport à la tache du rayon au sol
+const SPOT_SIZE = 1.8; // taille du cercle par rapport à la tache du rayon au sol
 const SPOT_FADE_START = 0.7; // moment du scan (0 → 1) où le cercle commence à s'effacer
 const SPOT_FADE_OUT = 0.4; // secondes pour finir de s'effacer une fois le rayon parti
 const SPOT_FEATHER = 0.1; // bord flou du cercle
@@ -174,7 +174,7 @@ export default class AnimRed {
         for (let ring = 0; ring < RING_COUNT; ring++) {
           const geometry = this.ringGeometry.clone();
           const material = new THREE.MeshBasicMaterial({
-            color: 0x7dff9a,
+            color: 0xff7d7d,
             transparent: true,
             opacity: 0,
             depthWrite: false,
@@ -724,14 +724,14 @@ function applyContours(material, uniforms) {
          float distanceToLine = abs(fract(level + 0.5) - 0.5);
          float edge = min(fwidth(level), ${CONTOUR_HALF_WIDTH});
          float line = 1.0 - smoothstep(${CONTOUR_HALF_WIDTH}, ${CONTOUR_HALF_WIDTH} + edge + 0.001, distanceToLine);
-         vec3 glow = vec3(0.08, 1.0, 0.20); // couleur des lignes (rouge, vert, bleu de 0 à 1)
+         vec3 glow = vec3(1.0, 0.06, 0.06); // couleur des lignes (rouge, vert, bleu de 0 à 1)
          float halo = 1.0 - smoothstep(0.0, ${CONTOUR_GLOW_WIDTH}, distanceToLine);
          float pulse = 0.8 + 0.2 * sin(floor(level + 0.5) * 1.3 - redScanTime * 3.0);
          float scanAmount = reveal * redScanStrength * upward;
          front *= redScanStrength * upward;
          outgoingLight = mix(outgoingLight, glow * pulse, line * scanAmount);
          outgoingLight += glow * halo * scanAmount * 0.25 * pulse;
-         outgoingLight = mix(outgoingLight, vec3(0.75, 1.0, 0.8), front * 0.8);
+         outgoingLight = mix(outgoingLight, vec3(1.0, 0.75, 0.75), front * 0.8);
          #include <opaque_fragment>`,
       )}
     `;

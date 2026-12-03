@@ -1,9 +1,14 @@
 import * as THREE from "three";
-import { Timeline, segment, easeOutQuad, smootherstep } from "../shared/Motion.js";
+import { Timeline, segment, smootherstep } from "../shared/Motion.js";
 import WaterEffect from "./WaterEffect.js";
 import Whale from "./Whale.js";
+import Boat from "./Boat.js";
 
-const WAVE_HEIGHT = 0.45;
+const DURATION_IN = 3;
+const DURATION_OUT = 3.4;
+const SINK_SHARE = 0.35;
+
+const { damp, clamp } = THREE.MathUtils;
 
 export default class AnimBlue {
   constructor({ mountain, sectionId, color = "#3a86e8" }) {
@@ -15,10 +20,15 @@ export default class AnimBlue {
     this.ready = false;
     this.time = 0;
     this.warmFrames = 0;
-    this.timeline = new Timeline({ durationIn: 3, durationOut: 2.4 });
-    this.waveHeight = WAVE_HEIGHT;
+    this.timeline = new Timeline({ durationIn: DURATION_IN, durationOut: DURATION_OUT });
 
-    this.whale = new Whale({ file: "whale.glb", mountain, sectionId, surfaceAt: (x, z) => this.surfaceAt(x, z) });
+    this.whale = new Whale({
+      file: "whale.glb",
+      mountain,
+      sectionId,
+      surfaceAt: (x, z) => this.surfaceAt(x, z),
+      canSwim: (x, z) => this.water?.inPool(x, z) ?? false,
+    });
     mountain.group.add(this.whale.group);
 
     mountain.ready.then(() => {
@@ -45,8 +55,11 @@ export default class AnimBlue {
       sectionId: this.sectionId,
       direction,
       color: this.color,
-      waveHeight: WAVE_HEIGHT,
     });
+    this.waveTop = this.water.peakTop;
+    this.sink = 0;
+    this.boat = new Boat({ water: this.water });
+    this.mountain.group.add(this.boat.group);
 
     this.ready = true;
     this.warmFrames = 2;
@@ -59,29 +72,52 @@ export default class AnimBlue {
 
   update(delta) {
     this.time += delta;
+    if (this.ready) this.updateWater(delta);
     this.whale.update(delta, this.ready ? { active: this.active, progress: this.timeline.value } : null);
-    if (!this.ready) return;
+    if (this.ready) {
+      this.boat.update(delta, {
+        progress: this.timeline.value,
+        filling: this.active && !this.draining,
+        sink: this.sink,
+        whale: this.whale.surfacing,
+      });
+    }
+  }
 
+  updateWater(delta) {
     this.timeline.update(this.active, delta);
     const progress = this.timeline.value;
-    this.waveHeight = THREE.MathUtils.damp(this.waveHeight, this.active ? WAVE_HEIGHT : WAVE_HEIGHT * 0.35, 4, delta);
+    const { water } = this;
+    if (!this.active && progress > 0 && !this.draining) {
+      this.draining = true;
+      this.drainFrom = progress;
+    }
+    if (this.draining && (progress === 0 || (this.active && progress >= this.drainFrom))) this.draining = false;
+    const drain = this.draining ? clamp(progress / this.drainFrom, 0, 1) : 1;
+    this.sink = 1 - segment(drain, 1 - SINK_SHARE, 1);
+    if (!this.draining) this.front = water.frontAt(progress);
+    const level = water.levelAt(segment(drain, 0, 1 - SINK_SHARE));
+    if (progress === 0) this.waveTop = water.peakTop;
+    const crest = this.draining ? level : this.active ? water.topAt(this.front) : water.fillLevel;
+    this.waveTop = damp(this.waveTop, crest, this.draining ? 8 : 6, delta);
 
-    const u = this.water.uniforms;
+    const u = water.uniforms;
     u.uTime.value = this.time;
-    u.uFront.value = this.water.frontAt(easeOutQuad(progress));
-    u.uWaveHeight.value = this.waveHeight;
-    u.uCrestFoam.value = smootherstep(segment(this.waveHeight / WAVE_HEIGHT, 0.4, 0.9));
-
+    u.uFront.value = this.front;
+    u.uFill.value = level;
+    u.uWaveTop.value = this.waveTop;
+    u.uCrestFoam.value = smootherstep(segment((this.waveTop - water.fillLevel) / (water.peakTop - water.fillLevel), 0.03, 0.2));
     if (this.warmFrames > 0) {
       this.warmFrames--;
       return;
     }
-    this.water.engage(progress > 0);
+    water.engage(progress > 0);
   }
 
   dispose() {
     this.disposed = true;
     this.whale.dispose();
+    this.boat?.dispose();
     this.water?.dispose();
   }
 }

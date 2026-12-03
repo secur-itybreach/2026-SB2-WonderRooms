@@ -1,6 +1,9 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
+const LEVEL_KERNEL = [[-1, 1], [-0.5, 2], [0, 3], [0.5, 2], [1, 1]];
+const LEVEL_WEIGHT = LEVEL_KERNEL.reduce((sum, [, weight]) => sum + weight, 0);
+
 export default class Whale {
   constructor({
     file,
@@ -11,9 +14,11 @@ export default class Whale {
     pause = [1.5, 3.5],
     peak = 0,
     surfaceAt = null,
+    canSwim = null,
   }) {
     this.mountain = mountain;
     this.surfaceAt = surfaceAt ?? ((x, z) => mountain.heightAt(x, z));
+    this.canSwim = canSwim;
     this.sectionId = sectionId;
     this.length = length;
     this.arcDuration = arcDuration;
@@ -93,6 +98,10 @@ export default class Whale {
     this.dropsToEmit = 0;
     this.dropMatrix = new THREE.Matrix4();
     this.blowhole = new THREE.Vector3(0, this.length * 0.14, this.length * 0.32);
+  }
+
+  get surfacing() {
+    return this.state === "arc" ? this.body.position : null;
   }
 
   update(delta, water) {
@@ -212,13 +221,23 @@ export default class Whale {
     const x = center.x + direction.x * along;
     const z = center.y + direction.y * along;
     const offset = -this.depth + (this.depth + this.peak) * Math.sin(Math.PI * t);
-    return new THREE.Vector3(x, this.surfaceAt(x, z) + offset, z);
+    return new THREE.Vector3(x, this.levelAt(x, z) + offset, z);
+  }
+
+  levelAt(x, z) {
+    const { direction } = this.path;
+    const reach = this.length * 0.5;
+    let sum = 0;
+    for (const [k, weight] of LEVEL_KERNEL) {
+      sum += weight * this.surfaceAt(x + direction.x * reach * k, z + direction.y * reach * k);
+    }
+    return sum / LEVEL_WEIGHT;
   }
 
   place(t) {
     const position = this.pointAt(t);
-    const ahead = this.pointAt(Math.min(t + 0.01, 1));
-    const behind = this.pointAt(Math.max(t - 0.01, 0));
+    const ahead = this.pointAt(Math.min(t + 0.03, 1));
+    const behind = this.pointAt(Math.max(t - 0.03, 0));
     this.body.position.copy(position);
     const target = position.clone().add(ahead.sub(behind));
     this.body.lookAt(this.group.localToWorld(target));
@@ -245,12 +264,17 @@ export default class Whale {
           if (z - endZ < bounds.zMin || z + endZ > bounds.zMax) continue;
           let min = Infinity;
           let max = -Infinity;
+          let swimmable = true;
           for (let i = 0; i <= 8; i++) {
             const along = (i / 8 - 0.5) * this.arcLength;
-            const h = this.mountain.heightAt(x + direction.x * along, z + direction.y * along);
+            const px = x + direction.x * along;
+            const pz = z + direction.y * along;
+            if (this.canSwim && !this.canSwim(px, pz)) swimmable = false;
+            const h = this.mountain.heightAt(px, pz);
             min = Math.min(min, h);
             max = Math.max(max, h);
           }
+          if (!swimmable) continue;
           if (!best || max - min < best.variation) {
             best = { center: new THREE.Vector2(x, z), direction, variation: max - min };
           }
