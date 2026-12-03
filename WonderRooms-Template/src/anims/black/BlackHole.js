@@ -1,5 +1,12 @@
 import * as THREE from "three";
 
+const RING_DUST_COUNT = 80;
+
+function random(index, salt) {
+  const value = Math.sin(index * 12.9898 + salt * 78.233) * 43758.5453;
+  return value - Math.floor(value);
+}
+
 function discTexture() {
   const size = 256;
   const canvas = document.createElement("canvas");
@@ -10,10 +17,10 @@ function discTexture() {
   const gradient = context.createRadialGradient(center, center, 0, center, center, center);
   gradient.addColorStop(0, "#000000");
   gradient.addColorStop(0.53, "#000000");
-  gradient.addColorStop(0.56, "#fff1c8");
-  gradient.addColorStop(0.64, "#ff9a2e");
-  gradient.addColorStop(0.8, "#b8308c");
-  gradient.addColorStop(0.92, "#3a0a52");
+  gradient.addColorStop(0.56, "#ffffff");
+  gradient.addColorStop(0.64, "#d0d0d0");
+  gradient.addColorStop(0.8, "#6a6a6a");
+  gradient.addColorStop(0.92, "#1a1a1a");
   gradient.addColorStop(1, "#000000");
   context.fillStyle = gradient;
   context.fillRect(0, 0, size, size);
@@ -24,7 +31,7 @@ function discTexture() {
     const random = seed - Math.floor(seed);
     const radius = center * (0.58 + 0.38 * random);
     const start = (index / 36) * Math.PI * 2;
-    context.strokeStyle = index % 2 ? "rgba(0,0,0,0.55)" : "rgba(255,220,180,0.35)";
+    context.strokeStyle = index % 2 ? "rgba(0,0,0,0.55)" : "rgba(255,255,255,0.35)";
     context.lineWidth = 1.5 + 3 * random;
     context.beginPath();
     context.arc(center, center, radius, start, start + 0.6 + random);
@@ -102,11 +109,29 @@ export default class BlackHole {
     tilt.rotation.x = 0.35;
     tilt.add(this.disc);
 
+    this.ringDust = new THREE.InstancedMesh(
+      new THREE.OctahedronGeometry(1, 0),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, depthWrite: false, toneMapped: false }),
+      RING_DUST_COUNT,
+    );
+    this.ringDust.renderOrder = 4;
+    this.ringDust.frustumCulled = false;
+    this.ringDust.rotation.x = -Math.PI / 2;
+    this.ringDustParticles = Array.from({ length: RING_DUST_COUNT }, (_, index) => ({
+      angle: random(index, 1) * Math.PI * 2,
+      radius: 0.35 + 0.23 * random(index, 2),
+      lift: (random(index, 3) - 0.5) * 0.02,
+      size: 0.004 + 0.008 * random(index, 4),
+      stretch: 2 + 3 * random(index, 5),
+    }));
+    this.ringDustTransform = new THREE.Object3D();
+    tilt.add(this.ringDust);
+
     this.glow = new THREE.Mesh(
       new THREE.PlaneGeometry(1.9, 1.9),
       new THREE.MeshBasicMaterial({
         map: glowTexture(),
-        color: 0xa04cff,
+        color: 0xffffff,
         transparent: true,
         opacity: 0.8,
         blending: THREE.AdditiveBlending,
@@ -144,6 +169,16 @@ export default class BlackHole {
 
   setSpin(angle) {
     this.disc.rotation.z = angle;
+    const transform = this.ringDustTransform;
+    this.ringDustParticles.forEach((particle, index) => {
+      const orbit = particle.angle + angle * (0.45 / particle.radius) ** 1.5;
+      transform.position.set(Math.cos(orbit) * particle.radius, Math.sin(orbit) * particle.radius, particle.lift);
+      transform.rotation.set(0, 0, orbit + Math.PI / 2);
+      transform.scale.set(particle.size * particle.stretch, particle.size, particle.size);
+      transform.updateMatrix();
+      this.ringDust.setMatrixAt(index, transform.matrix);
+    });
+    this.ringDust.instanceMatrix.needsUpdate = true;
   }
 
   dispose() {

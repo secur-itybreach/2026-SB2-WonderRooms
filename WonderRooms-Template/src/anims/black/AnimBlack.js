@@ -1,8 +1,9 @@
 import * as THREE from "three";
+import GUI from "three/addons/libs/lil-gui.module.min.js";
 import BlackHole from "./BlackHole.js";
 import TerrainShards from "./TerrainShards.js";
 import TerrainWall from "../shared/TerrainWall.js";
-import { Timeline, bump, easeInBack, easeInCubic, easeInQuad, easeOutBack, easeOutCubic, segment } from "../shared/Motion.js";
+import { Timeline, bump, easeInCubic, easeInQuad, easeOutBack, easeOutCubic, segment } from "../shared/Motion.js";
 
 const DURATION_IN = 5.5;
 const DURATION_OUT = 4.2;
@@ -18,7 +19,11 @@ const MASK_SIZE = 512;
 const SPIN_SPEED = 2.2;
 const SPIN_BOOST = 5;
 const DUST_COUNT = 110;
-const DUST_COLORS = [0x3a0a52, 0xb8308c, 0xff9a2e, 0x6b1d7a, 0x14161b, 0xb8308c];
+const DUST_COLORS = [0xffffff, 0x000000, 0xd9d9d9, 0x111111, 0xffffff, 0x000000];
+const HOLE_HEIGHT = 0;
+const HEIGHT_STORAGE_KEY = "blackHoleHeight";
+const DUST_SCALE = 4;
+const DUST_SCALE_STORAGE_KEY = "blackHoleDustScale";
 const UP = new THREE.Vector3(0, 1, 0);
 const { clamp, lerp } = THREE.MathUtils;
 
@@ -40,6 +45,7 @@ export default class AnimBlack {
     this.maskProgress = { value: 0 };
     this.shardTransform = new THREE.Object3D();
     this.dustTransform = new THREE.Object3D();
+    this.dustScale = DUST_SCALE;
 
     mountain.ready.then(() => {
       if (this.disposed) return;
@@ -58,14 +64,56 @@ export default class AnimBlack {
           peak = Math.max(peak, mountain.heightAt(lerp(xMin, xMax, column / 32), lerp(zMin, zMax, row / 32)));
         }
       }
+      this.peak = peak;
+      this.height = HOLE_HEIGHT;
       this.hole = new BlackHole();
-      this.hole.group.position.set((xMin + xMax) / 2, peak + this.size * 0.48, (zMin + zMax) / 2);
+      this.hole.group.position.set((xMin + xMax) / 2, 0, (zMin + zMax) / 2);
       this.hole.group.scale.setScalar(this.size * 0.7);
       this.hole.setSize(0);
       mountain.group.add(this.hole.group);
       this.prepareDust();
+      this.setHeight(HOLE_HEIGHT);
       this.prepareTerrain();
+      if (new URLSearchParams(window.location.search).get("debugBlackHole") === "1") this.createGui();
     });
+  }
+
+  setHeight(height) {
+    this.height = height;
+    this.hole.group.position.y = this.peak + this.size * height;
+    this.dustPivot.position.y = this.hole.group.position.y;
+  }
+
+  createGui() {
+    try {
+      const saved = parseFloat(localStorage.getItem(HEIGHT_STORAGE_KEY));
+      if (Number.isFinite(saved)) this.setHeight(saved);
+      const savedScale = parseFloat(localStorage.getItem(DUST_SCALE_STORAGE_KEY));
+      if (Number.isFinite(savedScale)) this.dustScale = savedScale;
+    } catch {}
+    const settings = {
+      height: this.height,
+      dustScale: this.dustScale,
+      preview: false,
+      copy: () => navigator.clipboard?.writeText(
+        `hauteur ${this.height.toFixed(3)} / particules ${this.dustScale.toFixed(2)}`,
+      ),
+    };
+    this.gui = new GUI({ title: "Trou noir" });
+    this.gui.add(settings, "height", 0, 2, 0.01).name("Hauteur").onChange((height) => {
+      this.setHeight(height);
+      try {
+        localStorage.setItem(HEIGHT_STORAGE_KEY, String(height));
+      } catch {}
+    });
+    this.gui.add(settings, "dustScale", 0.2, 4, 0.05).name("Taille particules").onChange((scale) => {
+      this.dustScale = scale;
+      try {
+        localStorage.setItem(DUST_SCALE_STORAGE_KEY, String(scale));
+      } catch {}
+    });
+    this.gui.add(settings, "preview").name("Activer l'anim").onChange((active) => this.setActive(active));
+    this.gui.add(settings, "copy").name("Copier les valeurs");
   }
 
   setActive(active) {
@@ -80,15 +128,13 @@ export default class AnimBlack {
     this.time += delta;
 
     const opening = easeOutBack(segment(this.progress, 0, OPEN_END), 1.8);
-    const collapse = easeInBack(segment(this.progress, CLOSE_START, 1), 2.4);
-    const open = Math.max(opening * (1 - collapse), 0);
+    const open = Math.max(opening, 0);
     const feeding = bump(segment(this.progress, PULL_START, CLOSE_START + 0.05));
     const breathe = 1 + 0.035 * Math.sin(this.time * 4.2) * open;
     this.hole.setSize(open * breathe);
     this.spin += delta * (SPIN_SPEED + SPIN_BOOST * feeding) * Math.min(open, 1);
     this.hole.setSpin(this.spin);
-    const flash = bump(segment(this.progress, CLOSE_START + 0.08, 1)) ** 2;
-    this.hole.setGlow(0.75 + 0.35 * feeding + 0.25 * Math.sin(this.time * 6.5) * feeding + 1.6 * flash);
+    this.hole.setGlow(0.75 + 0.35 * feeding + 0.25 * Math.sin(this.time * 6.5) * feeding);
     this.hole.group.rotation.set(0.06 * Math.sin(this.time * 0.8), 0, 0.06 * Math.cos(this.time * 0.65));
 
     this.setTerrainDissolving(this.progress > this.firstDeparture);
@@ -110,9 +156,9 @@ export default class AnimBlack {
         offset: hash(index, 1),
         rate: lerp(0.28, 0.55, hash(index, 2)),
         angle: hash(index, 3) * Math.PI * 2,
-        reach: lerp(0.75, 1.3, hash(index, 4)),
+        reach: lerp(0.65, 0.95, hash(index, 4)),
         height: (hash(index, 5) - 0.5) * 0.22,
-        size: lerp(0.008, 0.018, hash(index, 6)),
+        size: lerp(0.005, 0.011, hash(index, 6)),
       };
     });
     this.dust.instanceColor.needsUpdate = true;
@@ -136,8 +182,8 @@ export default class AnimBlack {
       const angle = particle.angle + this.spin * 0.6 + fall * Math.PI * 3;
       transform.position.set(Math.cos(angle) * radius, particle.height * (1 - fall), Math.sin(angle) * radius);
       transform.rotation.set(0, -(angle + Math.PI / 2), 0);
-      const scale = particle.size * amount * bump(phase) * lerp(1.3, 0.7, fall);
-      transform.scale.set(scale * lerp(2.5, 5, fall), scale, scale);
+      const scale = particle.size * this.dustScale * amount * bump(phase) * lerp(1.3, 0.7, fall);
+      transform.scale.set(scale * lerp(2.5, 5, fall), scale * 0.5, scale * 0.5);
       transform.updateMatrix();
       this.dust.setMatrixAt(index, transform.matrix);
     });
@@ -323,6 +369,7 @@ export default class AnimBlack {
 
   dispose() {
     this.disposed = true;
+    this.gui?.destroy();
     if (this.batch) this.setTerrainDissolving(false);
     this.hole?.dispose();
     this.hole = null;
