@@ -67,9 +67,7 @@ export default class SectionSlime {
       groups.push({ start, count: indices.length - start, material: this.addMaterial(mesh.material, uniforms) });
     }
 
-    const sides = mountain.getSectionMaterials(sectionId).find((material) => material.name === "MountainSides")
-      ?? this.materials[0];
-    this.wallMaterial = this.addMaterial(sides, uniforms);
+    this.wallMaterial = this.addMaterial(mountain.getSectionMaterials(sectionId)[0], uniforms);
     this.wallMaterial.visible = false;
     this.wallMaterial.clippingPlanes = null;
     const wallStart = indices.length;
