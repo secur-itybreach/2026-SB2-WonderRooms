@@ -1,6 +1,7 @@
 import { readUrlParams } from "./SceneConfig.js";
 import Stage from "./Stage.js";
 import TableModel from "./TableModel.js";
+import ButtonModels from "./ButtonModels.js";
 import TableDebug from "./TableDebug.js";
 import Lights from "./Lights.js";
 import Stations from "./Stations.js";
@@ -20,6 +21,8 @@ export default class App {
     const stage = new Stage(theme.background);
     const { scene, camera, renderer } = stage;
     const table = new TableModel({ scale: 1.05, x: -0.0666, y: -0.1644, z: 0.0527, rotation: -1.5708 });
+    const buttons = new ButtonModels();
+    table.group.add(buttons.group);
     const lights = new Lights();
     scene.add(table.group, lights.group);
 
@@ -49,6 +52,7 @@ export default class App {
       tableDebug?.dispose();
       mountain.dispose();
       lights.dispose();
+      buttons.dispose();
       table.dispose();
       stage.dispose();
     };

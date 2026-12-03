@@ -2,13 +2,13 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 const bakedTextures = {
-  MountainTop: new URL("./3D_Models/Textures/Mountain_Texture_top.png", import.meta.url).href,
-  MountainSides: new URL("./3D_Models/Textures/Mountain_Wax_Sides.png", import.meta.url).href,
+  MountainTop: new URL("./3D_Models/NewLighting/Image_textures/Mountain_ReLit_Top.png", import.meta.url).href,
 };
+const debugSideColor = 0xffa53d;
 
 export default class MountainModel {
   constructor({
-    file = "moutain-test.glb",
+    file = "Mountain_3_Decimated.glb",
     width = 8.6,
     x = 0,
     z = 0,
@@ -51,7 +51,7 @@ export default class MountainModel {
       model.traverse((child) => {
         if (child.isMesh) meshes.push(child);
       });
-      applyTextures(meshes, maps);
+      applyTextures(meshes, maps, textures === bakedTextures);
       this.heightGrid = buildHeightGrid(meshes, 192);
 
       if (this.sections.size === 0) {
@@ -323,9 +323,15 @@ async function loadTextures(urls) {
   return Object.fromEntries(entries);
 }
 
-function applyTextures(meshes, maps) {
+function applyTextures(meshes, maps, useDebugSideColor) {
   for (const mesh of meshes) {
     for (const material of [mesh.material].flat()) {
+      if (useDebugSideColor && material.name === "MountainSides") {
+        material.map = null;
+        material.color.setHex(debugSideColor);
+        material.needsUpdate = true;
+        continue;
+      }
       const map = maps[material.name];
       if (!map) continue;
       material.map = map;
