@@ -57,17 +57,37 @@ export default class TableButton extends EventTarget {
       for (const material of [child.material].flat()) originalMaterials.add(material);
     });
     for (const material of originalMaterials) material.dispose();
+
+    const textureUrl = new URL(
+      `./3D_Models/NewLighting/Image_textures/Button/${name}Button.png`, import.meta.url,
+    ).href;
+    const map = await new THREE.TextureLoader().loadAsync(textureUrl).catch((error) => {
+      if (!this.disposed) console.warn(`Could not load the baked texture for Button_${name}`, error);
+      return null;
+    });
     if (this.disposed) {
+      map?.dispose();
       for (const geometry of geometries) geometry.dispose();
       return;
     }
 
+    if (map) {
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.flipY = false;
+      map.anisotropy = 8;
+    }
     this.material = new THREE.MeshStandardMaterial({
       color: this.normalColor,
       emissive: this.normalColor,
       emissiveIntensity: 0,
       roughness: ROUGHNESS,
+      map,
     });
+    if (map) {
+      this.normalColor.setHex(0xffffff);
+      this.hoverColor.copy(this.normalColor).multiplyScalar(1 + HOVER_LIGHTNESS);
+      this.material.color.copy(this.normalColor);
+    }
     this.geometries = geometries;
     scene.updateMatrixWorld(true);
     const sceneInverse = scene.matrixWorld.clone().invert();
@@ -161,6 +181,7 @@ export default class TableButton extends EventTarget {
     if (!this.object) return;
     this.object.removeFromParent();
     for (const geometry of this.geometries) geometry.dispose();
+    this.material.map?.dispose();
     this.material.dispose();
     this.object = null;
   }

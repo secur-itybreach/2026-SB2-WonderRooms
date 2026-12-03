@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 const defaultFile = new URL("./3D_Models/NewLighting/Table_Red_02.glb", import.meta.url).href;
-const defaultTexture = new URL("./3D_Models/NewLighting/Image_textures/Combines_Table_Relit_Red.png", import.meta.url).href;
+const defaultTexture = new URL("./3D_Models/NewLighting/Image_textures/CombinedRedTableRelit.png", import.meta.url).href;
 const defaultScale = 7.6 / 7770.48 * 1000;
 const defaultRotation = -Math.PI / 2;
 const mountainBaseOffset = 0.2;
