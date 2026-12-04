@@ -4,27 +4,27 @@ import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 
-const STORAGE_KEY = "wonderrooms.topoLines.v2";
+const STORAGE_KEY = "wonderrooms.topoLines.v3";
 const BLACK_SHARD_TRAVEL = 0.3;
 
 const DEFAULTS = {
   spacing: 0.12,
   offset: 0,
   sides: false,
-  width: 1.5,
-  indexEvery: 5,
+  width: 0.95,
+  indexEvery: 0,
   indexWidth: 3,
-  lift: 0.004,
-  intensity: 1,
-  opacity: 1,
+  lift: 0.0015,
+  intensity: 2.17,
+  opacity: 0.09,
   blackDim: 0.35,
   zones: {
-    orange: { color: "#e88b35", intensity: 1, opacity: 1, visible: true },
-    black: { color: "#ffffff", intensity: 1, opacity: 1, visible: true },
-    pink: { color: "#f078a8", intensity: 1, opacity: 1, visible: true },
-    blue: { color: "#3a86e8", intensity: 1, opacity: 1, visible: true },
-    red: { color: "#e04848", intensity: 1, opacity: 1, visible: true },
-    green: { color: "#7ec96a", intensity: 1, opacity: 1, visible: true },
+    orange: { color: "#d95000", intensity: 3.65, opacity: 1, visible: true },
+    black: { color: "#ffffff", intensity: 0.94, opacity: 1, visible: true },
+    pink: { color: "#e392fe", intensity: 0.76, opacity: 0.98, visible: true },
+    blue: { color: "#74a7fe", intensity: 1.5, opacity: 0.59, visible: true },
+    red: { color: "#e32400", intensity: 1.99, opacity: 1, visible: true },
+    green: { color: "#00f556", intensity: 0.74, opacity: 1, visible: true },
   },
 };
 
