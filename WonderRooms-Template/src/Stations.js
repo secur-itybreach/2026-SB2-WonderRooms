@@ -10,9 +10,9 @@ const configs = [
   { id: "orange", node: "OrangeButton", color: "#e88b35", side: -1, row: 0, Anim: AnimOrange },
   { id: "red", node: "RedButton", color: "#e04848", side: -1, row: 1, Anim: AnimRed },
   { id: "green", node: "GreenButton", color: "#7ec96a", side: -1, row: 2, Anim: AnimGreen },
-  { id: "black", node: "WhiteButton", color: "#14161b", side: 1, row: 0, Anim: AnimBlack },
-  { id: "blue", node: "BlueButton", color: "#3a86e8", side: 1, row: 1, Anim: AnimBlue },
-  { id: "pink", node: "PinkButton", color: "#f078a8", side: 1, row: 2, Anim: AnimPink },
+  { id: "black", node: "WhiteButton", color: "#14161b", side: 1, row: 0, Anim: AnimBlack, restOffset: -0.05 },
+  { id: "blue", node: "BlueButton", color: "#3a86e8", side: 1, row: 1, Anim: AnimBlue, restOffset: -0.05 },
+  { id: "pink", node: "PinkButton", color: "#f078a8", side: 1, row: 2, Anim: AnimPink, restOffset: -0.05 },
 ];
 
 export default class Stations {
@@ -27,6 +27,8 @@ export default class Stations {
         table,
         mode: "toggle",
         color: config.color,
+        restOffset: config.restOffset,
+        pressRatio: config.pressRatio,
         camera,
         domElement,
       });
