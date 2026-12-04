@@ -5,7 +5,7 @@ export function readUrlParams() {
     green: { background: "#c5dbc4", floor: "#568f5b" },
     black: { background: "#78808e", floor: "#575e6b" },
     blue: { background: "#b8d0ee", floor: "#3d6cb3" },
-    red: { background: "#830a0a", floor: "#b73a3a" },
+    red: { background: "#830a0a", floor: "#b73a3a" }, //#830a0a
   };
   const params = new URLSearchParams(window.location.search);
   const lighting = params.get("lighting");

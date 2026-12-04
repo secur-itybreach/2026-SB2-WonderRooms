@@ -2,7 +2,7 @@ import * as THREE from "three";
 
 // Shared look of the orange slime, used by the melting section and by the monster body so that
 // both are pixel-identical at the moment one replaces the other.
-const GRAIN_DENSITY = 70;
+const GRAIN_DENSITY = 0;
 const GRAIN_STRENGTH = 0.4;
 const SPECK_RATE = 0.035;
 const SPECK_STRENGTH = 0.55;
@@ -62,12 +62,19 @@ const DEFORM_POSITION = /* glsl */ `
  *  - `fade`: the material turns into slime following `slimeTint` (section only).
  *  - `translucent`: opacity follows `slimeClear` (body only).
  */
-export function patchSlime(material, uniforms, { deform = false, fade = false, translucent = false, depthOnly = false } = {}) {
+export function patchSlime(
+  material,
+  uniforms,
+  { deform = false, fade = false, translucent = false, depthOnly = false } = {},
+) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     let vertex = shader.vertexShader;
     if (deform) {
-      vertex = vertex.replace("#include <begin_vertex>", `#include <begin_vertex>\n${DEFORM_POSITION}`);
+      vertex = vertex.replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>\n${DEFORM_POSITION}`,
+      );
       if (!depthOnly) {
         vertex = vertex.replace(
           "#include <beginnormal_vertex>",
@@ -89,7 +96,9 @@ export function patchSlime(material, uniforms, { deform = false, fade = false, t
     );
     shader.vertexShader = `varying vec3 slimeWorld;\n${normalVarying}\n${deform ? DEFORM : ""}\n${vertex}`;
 
-    const viewPosition = baked ? "-(viewMatrix * vec4(slimeWorld, 1.0)).xyz" : "vViewPosition";
+    const viewPosition = baked
+      ? "-(viewMatrix * vec4(slimeWorld, 1.0)).xyz"
+      : "vViewPosition";
     const viewNormal = baked ? "normalize(slimeViewNormal)" : "normal";
     const alpha = translucent
       ? "diffuseColor.a = mix(1.0, mix(slimeCenterAlpha, 1.0, clamp(slimeEdge * pow(1.0 - slimeFacing, 2.0), 0.0, 1.0)), slimeClear);"
