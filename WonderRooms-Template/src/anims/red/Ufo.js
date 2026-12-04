@@ -116,8 +116,9 @@ function disposeObject(root) {
 }
 
 export default class Ufo {
-  constructor({ beamColor = 0x7dff9a, lightColor = 0xffffff } = {}) {
+  constructor({ beamColor = 0x7dff9a, lightColor = 0xffffff, beamOpacity = 0.55 } = {}) {
     this.group = new THREE.Group();
+    this.beamOpacity = beamOpacity;
     this.group.name = "Ufo";
     this.lightColor = lightColor;
     this.lightPhase = 0;
@@ -196,7 +197,7 @@ export default class Ufo {
 
   setBeam(t) {
     const amount = THREE.MathUtils.clamp(t, 0, 1);
-    this.beamMaterial.opacity = 0.55 * amount;
+    this.beamMaterial.opacity = this.beamOpacity * amount;
     this.beam.visible = amount > 0.001;
   }
 
