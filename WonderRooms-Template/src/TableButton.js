@@ -4,9 +4,11 @@ const PRESS_EXPOSURE_RATIO = 0.9;
 const FALLBACK_PRESS_RATIO = 0.2;
 const HOLDER_PREFIX = "ButtonHolder";
 const POSITION_DAMP = 30;
-const GLOW_INTENSITY = 1.4;
-const BAKED_GLOW_INTENSITY = 0.8;
+const GLOW_INTENSITY = 0.8;
 const GLOW_DAMP = 12;
+const HALO_INTENSITY = 3;
+const HALO_DISTANCE = 5;
+const HALO_GAP = 0.35;
 const HOVER_LIGHTNESS = 0.08;
 const BAKED_HOVER_GAIN = 0.15;
 const MOMENTARY_RELEASE_MS = 120;
@@ -14,7 +16,7 @@ const MOMENTARY_RELEASE_MS = 120;
 export default class TableButton extends EventTarget {
   constructor({
     name, table, camera, domElement, mode = "momentary", color, glow = GLOW_INTENSITY,
-    restOffset = 0, pressRatio = PRESS_EXPOSURE_RATIO,
+    glowColor = color, halo = HALO_INTENSITY, restOffset = 0, pressRatio = PRESS_EXPOSURE_RATIO,
   }) {
     super();
     this.restOffset = restOffset;
@@ -37,7 +39,9 @@ export default class TableButton extends EventTarget {
     this.normalColor = new THREE.Color(color);
     this.bakedHoverColor = new THREE.Color(1, 1, 1).multiplyScalar(1 + BAKED_HOVER_GAIN);
     this.glow = glow;
-    this.glowIntensity = 0;
+    this.glowColor = new THREE.Color(glowColor);
+    this.haloIntensity = halo;
+    this.glowAmount = 0;
 
     this.handlers = {
       pointermove: (event) => (this.pointerEvent = event),
@@ -84,15 +88,19 @@ export default class TableButton extends EventTarget {
     this.pressedPosition = this.restPosition.clone().add(alongAxis(-depth));
     mesh.position.copy(this.restPosition);
 
+    const front = center.clone();
+    front[axis] += outward * (thickness / 2 + this.restOffset + HALO_GAP);
+    this.halo = new THREE.PointLight(this.glowColor, 0, HALO_DISTANCE, 2);
+    this.halo.position.copy(front);
+    table.group.add(this.halo);
+
     const map = mesh.material.map;
     const color = map ? 0xffffff : this.normalColor;
-    if (map) this.glow = Math.min(this.glow, BAKED_GLOW_INTENSITY);
     this.materials = {
       lit: new THREE.MeshStandardMaterial({
         color,
         map,
-        emissive: map ? 0xffffff : this.normalColor,
-        emissiveMap: map,
+        emissive: this.glowColor,
         emissiveIntensity: 0,
         roughness: table.roughness,
         metalness: 0,
@@ -180,18 +188,13 @@ export default class TableButton extends EventTarget {
     } else {
       material.color.copy(hovered ? this.hoverColor : this.normalColor);
     }
-    this.glowIntensity = THREE.MathUtils.damp(
-      this.glowIntensity, down ? this.glow : 0, GLOW_DAMP, delta,
-    );
+    this.glowAmount = THREE.MathUtils.damp(this.glowAmount, down ? 1 : 0, GLOW_DAMP, delta);
     if (material.isMeshBasicMaterial) {
-      material.color.multiplyScalar(1 + this.glowIntensity);
+      material.color.multiplyScalar(1 + this.glow * this.glowAmount);
     } else {
-      if (material.map && material.emissiveMap !== material.map) {
-        material.emissiveMap = material.map;
-        material.needsUpdate = true;
-      }
-      material.emissiveIntensity = this.glowIntensity;
+      material.emissiveIntensity = this.glow * this.glowAmount;
     }
+    this.halo.intensity = this.haloIntensity * this.glowAmount;
     return hovered;
   }
 
@@ -202,6 +205,8 @@ export default class TableButton extends EventTarget {
     }
     if (!this.object) return;
     this.object.position.copy(this.originalPosition);
+    this.halo.removeFromParent();
+    this.halo.dispose();
     this.table.setPartMaterials(this.name, null);
     this.materials.lit.dispose();
     this.materials.unlit.dispose();

@@ -7,12 +7,12 @@ import AnimBlue from "./anims/blue/AnimBlue.js";
 import AnimPink from "./anims/pink/AnimPink.js";
 
 const configs = [
-  { id: "orange", node: "OrangeButton", color: "#e88b35", side: -1, row: 0, Anim: AnimOrange },
-  { id: "red", node: "RedButton", color: "#e04848", side: -1, row: 1, Anim: AnimRed },
-  { id: "green", node: "GreenButton", color: "#7ec96a", side: -1, row: 2, Anim: AnimGreen },
-  { id: "black", node: "WhiteButton", color: "#14161b", side: 1, row: 0, Anim: AnimBlack, restOffset: -0.05 },
-  { id: "blue", node: "BlueButton", color: "#3a86e8", side: 1, row: 1, Anim: AnimBlue, restOffset: -0.05 },
-  { id: "pink", node: "PinkButton", color: "#f078a8", side: 1, row: 2, Anim: AnimPink, restOffset: -0.05 },
+  { id: "orange", node: "OrangeButton", color: "#e88b35", side: -1, row: 0, Anim: AnimOrange, glowColor: "#ff6d2e" },
+  { id: "red", node: "RedButton", color: "#e04848", side: -1, row: 1, Anim: AnimRed, glowColor: "#ff2d2d" },
+  { id: "green", node: "GreenButton", color: "#7ec96a", side: -1, row: 2, Anim: AnimGreen, glowColor: "#29ff2e" },
+  { id: "black", node: "WhiteButton", color: "#14161b", side: 1, row: 0, Anim: AnimBlack, restOffset: -0.05, glowColor: "#ffffff" },
+  { id: "blue", node: "BlueButton", color: "#3a86e8", side: 1, row: 1, Anim: AnimBlue, restOffset: -0.05, glowColor: "#1a66ff", glow: 1.3, halo: 9 },
+  { id: "pink", node: "PinkButton", color: "#f078a8", side: 1, row: 2, Anim: AnimPink, restOffset: -0.05, glowColor: "#ff28b4" },
 ];
 
 export default class Stations {
@@ -27,6 +27,9 @@ export default class Stations {
         table,
         mode: "toggle",
         color: config.color,
+        glowColor: config.glowColor,
+        glow: config.glow,
+        halo: config.halo,
         restOffset: config.restOffset,
         pressRatio: config.pressRatio,
         camera,
