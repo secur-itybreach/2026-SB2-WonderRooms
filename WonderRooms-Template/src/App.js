@@ -39,7 +39,7 @@ export default class App {
     const gobo = sectionGobo ? new SectionGobo({ mountain }) : null;
     if (gobo) scene.add(gobo.group);
     stations.createAnims({ mountain, theme, table });
-    const topo = config.topo ? new TopoLines({ mountain, gui: true }) : null;
+    const topo = config.topo ? new TopoLines({ mountain, gui: config.topoGui }) : null;
     const sync = new Sync(stations.items, config);
 
     stage.start((delta) => {

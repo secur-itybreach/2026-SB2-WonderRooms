@@ -5,7 +5,7 @@ export function readUrlParams() {
     green: { background: "#c5dbc4", floor: "#568f5b" },
     black: { background: "#78808e", floor: "#575e6b" },
     blue: { background: "#b8d0ee", floor: "#3d6cb3" },
-    red: { background: "#e69a96", floor: "#b83b3b" },
+    red: { background: "#830a0a", floor: "#b73a3a" },
   };
   const params = new URLSearchParams(window.location.search);
   const lighting = params.get("lighting");
@@ -28,7 +28,8 @@ export function readUrlParams() {
     isMulti,
     lighting: lighting !== "0",
     sectionGobo: lighting === "1",
-    topo: params.get("topo") === "1",
+    topo: params.get("topo") === "1" || color === "red",
+    topoGui: params.get("topo") === "1",
     debugTable: params.get("debugTable") === "1",
   };
 }
