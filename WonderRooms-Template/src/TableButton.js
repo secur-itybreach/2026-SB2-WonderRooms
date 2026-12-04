@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-const PRESS_EXPOSURE_RATIO = 0.65;
+const PRESS_EXPOSURE_RATIO = 0.9;
 const FALLBACK_PRESS_RATIO = 0.2;
 const HOLDER_PREFIX = "ButtonHolder";
 const POSITION_DAMP = 30;
@@ -12,8 +12,13 @@ const BAKED_HOVER_GAIN = 0.15;
 const MOMENTARY_RELEASE_MS = 120;
 
 export default class TableButton extends EventTarget {
-  constructor({ name, table, camera, domElement, mode = "momentary", color, glow = GLOW_INTENSITY }) {
+  constructor({
+    name, table, camera, domElement, mode = "momentary", color, glow = GLOW_INTENSITY,
+    restOffset = 0, pressRatio = PRESS_EXPOSURE_RATIO,
+  }) {
     super();
+    this.restOffset = restOffset;
+    this.pressRatio = pressRatio;
     this.object = null;
     this.disposed = false;
     this.name = name;
@@ -66,13 +71,18 @@ export default class TableButton extends EventTarget {
     const center = bounds.getCenter(new THREE.Vector3());
     const outward = center[axis] > 0 ? 1 : -1;
     const depth = this.pressDepth(bounds, axis, outward, worldToTable) ?? thickness * FALLBACK_PRESS_RATIO;
-    const offset = new THREE.Vector3();
-    offset[axis] = -outward * depth;
-
     const parentToTable = worldToTable.clone().multiply(mesh.parent.matrixWorld);
-    offset.applyMatrix3(new THREE.Matrix3().setFromMatrix4(parentToTable.invert()));
-    this.restPosition = mesh.position.clone();
-    this.pressedPosition = this.restPosition.clone().add(offset);
+    const tableToParent = new THREE.Matrix3().setFromMatrix4(parentToTable.invert());
+    const alongAxis = (amount) => {
+      const vector = new THREE.Vector3();
+      vector[axis] = outward * amount;
+      return vector.applyMatrix3(tableToParent);
+    };
+
+    this.originalPosition = mesh.position.clone();
+    this.restPosition = this.originalPosition.clone().add(alongAxis(this.restOffset));
+    this.pressedPosition = this.restPosition.clone().add(alongAxis(-depth));
+    mesh.position.copy(this.restPosition);
 
     const map = mesh.material.map;
     const color = map ? 0xffffff : this.normalColor;
@@ -111,7 +121,7 @@ export default class TableButton extends EventTarget {
     if (!holder) return null;
     const face = (box) => (outward > 0 ? box.max[axis] : box.min[axis]);
     const exposed = (face(bounds) - face(holder)) * outward;
-    return exposed > 0 ? exposed * PRESS_EXPOSURE_RATIO : null;
+    return exposed > 0 ? Math.max(0, exposed + this.restOffset) * this.pressRatio : null;
   }
 
   onPointerDown(event) {
@@ -191,7 +201,7 @@ export default class TableButton extends EventTarget {
       this.domElement.removeEventListener(type, handler);
     }
     if (!this.object) return;
-    this.object.position.copy(this.restPosition);
+    this.object.position.copy(this.originalPosition);
     this.table.setPartMaterials(this.name, null);
     this.materials.lit.dispose();
     this.materials.unlit.dispose();
