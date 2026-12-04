@@ -7,6 +7,7 @@ import Stations from "./Stations.js";
 import MountainModel from "./MountainModel.js";
 import LocalSync from "./LocalSync.js";
 import SectionGobo from "./SectionGobo.js";
+import TopoLines from "./TopoLines.js";
 
 export default class App {
   static async create() {
@@ -38,6 +39,7 @@ export default class App {
     const gobo = sectionGobo ? new SectionGobo({ mountain }) : null;
     if (gobo) scene.add(gobo.group);
     stations.createAnims({ mountain, theme, table });
+    const topo = config.topo ? new TopoLines({ mountain, gui: true }) : null;
     const sync = new Sync(stations.items, config);
 
     stage.start((delta) => {
@@ -47,6 +49,7 @@ export default class App {
 
     this.dispose = () => {
       sync.dispose();
+      topo?.dispose();
       stations.dispose();
       gobo?.dispose();
       tableDebug?.dispose();

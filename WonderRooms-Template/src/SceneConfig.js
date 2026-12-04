@@ -28,6 +28,7 @@ export function readUrlParams() {
     isMulti,
     lighting: lighting !== "0",
     sectionGobo: lighting === "1",
+    topo: params.get("topo") === "1",
     debugTable: params.get("debugTable") === "1",
   };
 }
