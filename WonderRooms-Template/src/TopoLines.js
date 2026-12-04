@@ -119,11 +119,12 @@ export default class TopoLines {
     const black = this.stations.find((station) => station.id === "black")?.anim;
     const blackAmount = THREE.MathUtils.smoothstep(black?.progress ?? 0, 0, 0.13);
     const blackFade = THREE.MathUtils.lerp(1, this.settings.blackDim, blackAmount);
-    if (pinkFade !== this.fades.pink || redFade !== this.fades.red || greenFade !== this.fades.green || blackFade !== this.fades.black) {
-      this.fades.pink = pinkFade;
-      this.fades.red = redFade;
-      this.fades.green = greenFade;
-      this.fades.black = blackFade;
+    const orange = this.stations.find((station) => station.id === "orange")?.anim;
+    const orangeSeconds = (orange?.timeline?.value ?? 0) * (orange?.phase?.total ?? 0);
+    const orangeFade = 1 - THREE.MathUtils.smoothstep(orangeSeconds, 0, Math.max(orange?.phase?.meltStart ?? 0, 0.15));
+    const fades = { pink: pinkFade, red: redFade, green: greenFade, black: blackFade, orange: orangeFade };
+    if (Object.entries(fades).some(([id, fade]) => fade !== this.fades[id])) {
+      Object.assign(this.fades, fades);
       this.apply();
     }
 
