@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { easeInQuad, smootherstep } from "../shared/Motion.js";
+import { freeHeading, obstacleForce, pushOut, shoreForce, signedAngle } from "./Steer.js";
 
 const MODEL_URL = new URL("./assets/bateau.glb", import.meta.url).href;
 const { clamp, damp, randFloat, randFloatSpread, smoothstep } = THREE.MathUtils;
@@ -10,13 +11,28 @@ const BOAT_BRIGHTNESS = 1.63;
 const RIDE_BEHIND = 0.55;
 const RIDE_SHORE_GAP = 1.5;
 const RIDE_EASE = 1.2;
+// taille du bateau (× l'ancienne longueur 0.64)
+const BOAT_SIZE = 0.7;
+// vitesses (unités/s) : sur le chemin de la baleine (plus lent qu'elle), en balade libre ; accélération
+const BOAT_PATH_SPEED = 0.3;
+const BOAT_ROAM_SPEED = 0.26;
+const BOAT_ACCEL = 1.6;
+// écart minimal avec la baleine et visée devant sur le chemin (× longueur)
+const BOAT_GAP = 1.15;
+const BOAT_LOOK = 1.5;
 const hsl = { h: 0, s: 0, l: 0 };
 
 export default class Boat {
-  constructor({ water, length = 0.64, speed = 0.14, turnRate = 0.3, draft = 0.08 }) {
+  constructor({ water, length = 0.64 * BOAT_SIZE, turnRate = 1.3, draft = 0.08 }) {
     this.water = water;
     this.length = length;
-    this.speed = speed;
+    this.halfWidth = length * 0.2;
+    this.gap = length * BOAT_GAP;
+    this.obstacles = [];
+    this.route = null;
+    this.routeU = null;
+    this.wander = 0;
+    this.info = { x: 0, z: 0, speed: 0 };
     this.turnRate = turnRate;
     this.height = length;
     this.group = new THREE.Group();
@@ -29,7 +45,6 @@ export default class Boat {
     this.rise = 1;
     this.velocity = 0;
     this.yawRate = 0;
-    this.pathT = null;
     this.position = new THREE.Vector2();
     this.heading = new THREE.Vector2(1, 0);
     this.goal = new THREE.Quaternion();
@@ -58,6 +73,7 @@ export default class Boat {
       const center = box.getCenter(new THREE.Vector3());
       const scale = length / size.z;
       this.height = size.y * scale;
+      this.halfWidth = (size.x * scale) / 2;
       model.scale.setScalar(scale);
       model.position.set(-center.x * scale, -box.min.y * scale - this.height * draft, -center.z * scale);
       model.traverse((child) => {
@@ -76,7 +92,16 @@ export default class Boat {
     });
   }
 
-  update(delta, { progress, filling, sink, whale }) {
+  get chaser() {
+    if (!this.body.visible || this.state === "waiting") return null;
+    return Object.assign(this.info, {
+      x: this.position.x,
+      z: this.position.y,
+      speed: this.velocity,
+    });
+  }
+
+  update(delta, { progress, filling, sink, whale, under }) {
     this.time += delta;
     if (!this.loaded) return;
     if (progress === 0) {
@@ -89,7 +114,7 @@ export default class Boat {
       if (this.state === "waiting") return;
     }
 
-    const shown = this.state === "riding" ? this.updateRide() : this.updateRoam(delta, sink > 0 ? null : whale, sink);
+    const shown = this.state === "riding" ? this.updateRide() : this.updateRoam(delta, sink > 0 ? null : whale, under, sink);
     this.body.visible = shown && sink < 1;
     if (!this.body.visible) return;
     this.rise = Math.max(0, this.rise - delta / 0.6);
@@ -99,7 +124,7 @@ export default class Boat {
   reset() {
     this.state = "waiting";
     this.body.visible = false;
-    this.pathT = null;
+    this.routeU = null;
     this.velocity = 0;
     this.yawRate = 0;
     this.rise = 1;
@@ -110,8 +135,7 @@ export default class Boat {
     this.rise = 1;
     this.velocity = 0;
     this.yawRate = 0;
-    this.pathT = null;
-    this.path ??= this.buildPath();
+    this.routeU = null;
     if (progress < 0.5) {
       const reach = Math.max(0, this.halfAcross - this.length);
       for (let attempt = 0; attempt < 40; attempt++) {
@@ -122,19 +146,17 @@ export default class Boat {
         let start = -this.halfAlong;
         while (start < release && !this.inside(this.lanePoint(lane, start))) start += 0.02;
         if (release - start < this.length * 2) continue;
+        if (this.laneBlocked(lane, start, release)) continue;
         this.ride = { lane, start, release };
         this.heading.copy(this.water.dir);
         this.state = "riding";
         return;
       }
     }
-    if (this.path) {
-      const t = Math.random();
-      const point = this.path.getPointAt(t);
-      const tangent = this.path.getTangentAt(t);
-      this.position.set(point.x, point.z);
-      this.heading.set(tangent.x, tangent.z).normalize();
-      this.pathT = t;
+    if (this.route?.ok) {
+      this.routeU = Math.random();
+      this.route.pointAt(this.routeU, this.position);
+      this.route.tangentAt(this.routeU, this.heading);
     } else {
       const spot = this.pickTarget();
       if (!spot) return;
@@ -158,113 +180,73 @@ export default class Boat {
     return true;
   }
 
-  updateRoam(delta, whale, sink) {
-    let target;
-    let stop = 0;
-    if (whale) {
-      target = new THREE.Vector2(whale.x, whale.z);
-      stop = this.length * 1.2;
-      this.pathT = null;
-    } else {
-      target = this.pathTarget();
-    }
-    if (!target) return true;
+  laneBlocked(lane, start, release) {
+    return this.obstacles.some((o) => {
+      const offset = new THREE.Vector2(o.x, o.z).sub(this.center);
+      const along = offset.dot(this.water.dir);
+      const across = offset.dot(this.water.side);
+      const clear = o.radius + this.halfWidth + this.length * 0.15;
+      return Math.abs(across - lane) < clear && along > start - this.length && along < release + this.length * 3;
+    });
+  }
 
-    const toward = target.clone().sub(this.position);
-    const distance = toward.length();
-    const angle = Math.atan2(this.heading.x * toward.y - this.heading.y * toward.x, this.heading.dot(toward));
-    const steer = sink > 0 ? 0 : clamp(angle * 0.8, -this.turnRate, this.turnRate);
-    this.yawRate = damp(this.yawRate, steer, 1.5, delta);
+  updateRoam(delta, whale, under, sink) {
+    const position = this.position;
+    const desired = new THREE.Vector2();
+    const route = this.route?.ok ? this.route : null;
+    let top = BOAT_ROAM_SPEED;
+    if (route && !under) {
+      this.routeU = this.routeU === null ? route.closest(position.x, position.y) : route.closest(position.x, position.y, this.routeU);
+      const target = route.pointAt(this.routeU + (this.length * BOAT_LOOK) / route.length);
+      desired.copy(target).sub(position).normalize();
+      top = BOAT_PATH_SPEED;
+    } else {
+      this.routeU = null;
+      this.wander = clamp(this.wander + randFloatSpread(3) * delta, -1, 1);
+      desired.copy(this.heading).rotateAround(ZERO, this.wander);
+    }
+    if (whale) {
+      const away = new THREE.Vector2(position.x - whale.x, position.y - whale.z);
+      const distance = away.length();
+      const front = this.heading.dot(away) < 0;
+      if (front && distance < this.gap * 1.5) top *= smoothstep(distance, this.gap, this.gap * 1.5);
+    }
+    shoreForce(position, this.length, (point) => this.inWater(point), desired.multiplyScalar(1.5));
+    obstacleForce(position, this.heading, this.obstacles, this.halfWidth + this.length * 0.1, this.length * 1.3, desired);
+
+    const angle = signedAngle(this.heading, desired);
+    const steer = sink > 0 ? 0 : clamp(angle * 1.5, -this.turnRate, this.turnRate);
+    this.yawRate = damp(this.yawRate, steer, 3, delta);
     this.heading.rotateAround(ZERO, this.yawRate * delta);
 
-    const slow = whale ? smoothstep(distance, stop, stop + 0.4) : 1;
-    const cruise = this.speed * (whale ? 1.6 : 1) * slow * (0.4 + 0.6 * Math.max(0, Math.cos(angle)));
-    this.velocity = damp(this.velocity, sink > 0 ? 0 : cruise, 1.2, delta);
-    const next = this.position.clone().addScaledVector(this.heading, this.velocity * delta);
-    if (this.inWater(next)) this.position.copy(next);
+    const cruise = top * (0.4 + 0.6 * Math.max(0, Math.cos(angle)));
+    this.velocity = damp(this.velocity, sink > 0 ? 0 : cruise, BOAT_ACCEL, delta);
+
+    const before = position.clone();
+    const next = position.clone().addScaledVector(this.heading, this.velocity * delta);
+    if (this.afloat(next, this.heading)) position.copy(next);
     else {
-      this.velocity *= 0.5;
-      const away = this.waterMiddle().clone().sub(this.position);
-      const turn = Math.atan2(this.heading.x * away.y - this.heading.y * away.x, this.heading.dot(away));
-      this.heading.rotateAround(ZERO, clamp(turn, -1, 1) * Math.min(1, delta * 3));
+      this.velocity *= 0.7;
+      const free = freeHeading(position, this.heading, this.length * 0.3, (point) => this.afloat(point, this.heading));
+      const away = free ?? (route ? route.middle : this.center).clone().sub(position);
+      const turn = signedAngle(this.heading, away);
+      this.heading.rotateAround(ZERO, clamp(turn, -1, 1) * Math.min(1, delta * 4));
       this.yawRate = 0;
     }
+
+    pushOut(position, this.heading, Math.max(0, this.length * 0.5 - this.halfWidth), this.halfWidth + this.length * 0.05, this.obstacles);
+    if (whale) {
+      const away = new THREE.Vector2(position.x - whale.x, position.y - whale.z);
+      const gap = away.length();
+      if (gap < this.gap && gap > 1e-6) position.addScaledVector(away, (this.gap - gap) / gap);
+    }
+    if (!this.inWater(position)) position.copy(before);
     return true;
   }
 
-  waterMiddle() {
-    if (!this.middle) {
-      this.path ??= this.buildPath();
-      this.middle = this.path ? new THREE.Vector2() : this.center.clone();
-      if (this.path) {
-        const point = new THREE.Vector3();
-        for (let i = 0; i < 16; i++) {
-          this.path.getPointAt(i / 16, point);
-          this.middle.x += point.x / 16;
-          this.middle.y += point.z / 16;
-        }
-      }
-    }
-    return this.middle;
-  }
-
-  pathTarget() {
-    const { path } = this;
-    if (!path) return null;
-    const point = new THREE.Vector3();
-    const closest = (from, span, steps) => {
-      let best = from;
-      let bestDistance = Infinity;
-      for (let i = 0; i <= steps; i++) {
-        const t = (from - span / 2 + (span * i) / steps + 1) % 1;
-        path.getPointAt(t, point);
-        const distance = (point.x - this.position.x) ** 2 + (point.z - this.position.y) ** 2;
-        if (distance < bestDistance) {
-          bestDistance = distance;
-          best = t;
-        }
-      }
-      return best;
-    };
-    this.pathT = this.pathT === null ? closest(0, 1, 120) : closest(this.pathT, 0.1, 20);
-    path.getPointAt((this.pathT + (this.length * 1.5) / this.pathLength) % 1, point);
-    return new THREE.Vector2(point.x, point.z);
-  }
-
-  buildPath() {
-    const { xMin, xMax, zMin, zMax } = this.water.bounds;
-    const water = [];
-    for (let i = 0; i <= 20; i++) {
-      for (let j = 0; j <= 20; j++) {
-        const point = new THREE.Vector2(THREE.MathUtils.lerp(xMin, xMax, i / 20), THREE.MathUtils.lerp(zMin, zMax, j / 20));
-        if (this.inWater(point)) water.push(point);
-      }
-    }
-    if (water.length === 0) return null;
-    const mean = water.reduce((sum, point) => sum.add(point), new THREE.Vector2()).divideScalar(water.length);
-    const middle = water.reduce((a, b) => (a.distanceTo(mean) < b.distanceTo(mean) ? a : b));
-
-    const spokes = 7;
-    const reach = Array.from({ length: spokes }, (_, k) => {
-      const direction = new THREE.Vector2(1, 0).rotateAround(ZERO, (k / spokes) * Math.PI * 2);
-      let r = 0;
-      while (r < 10 && this.inWater(middle.clone().addScaledVector(direction, r + 0.02))) r += 0.02;
-      return { direction, r };
-    });
-
-    for (const shrink of [0.7, 0.55, 0.4, 0.28]) {
-      const points = reach.map(({ direction, r }) => {
-        const point = middle.clone().addScaledVector(direction, r * shrink * randFloat(0.85, 1));
-        return new THREE.Vector3(point.x, 0, point.y);
-      });
-      const curve = new THREE.CatmullRomCurve3(points, true, "centripetal");
-      const samples = curve.getSpacedPoints(120);
-      if (samples.every((point) => this.inWater(new THREE.Vector2(point.x, point.z)))) {
-        this.pathLength = curve.getLength();
-        if (this.pathLength > this.length * 2) return curve;
-      }
-    }
-    return null;
+  afloat(point, heading) {
+    const reach = this.length * 0.45;
+    return this.inWater(point) && this.water.inPool(point.x + heading.x * reach, point.y + heading.y * reach, 0.02);
   }
 
   place(delta, sink) {

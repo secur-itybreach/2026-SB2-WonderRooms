@@ -3,6 +3,8 @@ import { Timeline, segment, smootherstep } from "../shared/Motion.js";
 import WaterEffect from "./WaterEffect.js";
 import Whale from "./Whale.js";
 import Boat from "./Boat.js";
+import Buoys from "./Buoys.js";
+import WhalePath from "./WhalePath.js";
 
 const DURATION_IN = 3;
 const DURATION_OUT = 3.4;
@@ -25,7 +27,6 @@ export default class AnimBlue {
     this.whale = new Whale({
       file: "whale.glb",
       mountain,
-      sectionId,
       surfaceAt: (x, z) => this.surfaceAt(x, z),
       canSwim: (x, z) => this.water?.inPool(x, z) ?? false,
     });
@@ -58,7 +59,13 @@ export default class AnimBlue {
     });
     this.waveTop = this.water.peakTop;
     this.sink = 0;
+    this.route = new WhalePath({ water: this.water, length: this.whale.length });
+    this.whale.route = this.route;
+    this.buoys = new Buoys({ water: this.water, route: this.route, clearance: this.whale.length * 0.5 });
+    this.mountain.group.add(this.buoys.group);
     this.boat = new Boat({ water: this.water });
+    this.boat.route = this.route;
+    this.boat.obstacles = this.buoys.obstacles;
     this.mountain.group.add(this.boat.group);
 
     this.ready = true;
@@ -73,14 +80,18 @@ export default class AnimBlue {
   update(delta) {
     this.time += delta;
     if (this.ready) this.updateWater(delta);
-    this.whale.update(delta, this.ready ? { active: this.active, progress: this.timeline.value } : null);
+    const progress = this.timeline.value;
+    const boat = this.ready ? this.boat.chaser : null;
+    this.whale.update(delta, this.ready ? { active: this.active, progress, boat, gap: this.boat.gap } : null);
     if (this.ready) {
       this.boat.update(delta, {
-        progress: this.timeline.value,
+        progress,
         filling: this.active && !this.draining,
         sink: this.sink,
-        whale: this.whale.surfacing,
+        whale: this.whale.prey,
+        under: this.whale.submerged,
       });
+      this.buoys.update(delta, { progress, sink: this.sink, movers: [this.whale.mover, this.boat.chaser] });
     }
   }
 
@@ -118,6 +129,7 @@ export default class AnimBlue {
     this.disposed = true;
     this.whale.dispose();
     this.boat?.dispose();
+    this.buoys?.dispose();
     this.water?.dispose();
   }
 }
