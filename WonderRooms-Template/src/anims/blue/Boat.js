@@ -20,6 +20,9 @@ const BOAT_ACCEL = 1.6;
 // écart minimal avec la baleine et visée devant sur le chemin (× longueur)
 const BOAT_GAP = 1.15;
 const BOAT_LOOK = 1.5;
+const BOAT_TRAIL = 2.4;
+const BOAT_CHASE_SPEED = 0.6;
+const BOAT_CATCH = 0.8;
 const hsl = { h: 0, s: 0, l: 0 };
 
 export default class Boat {
@@ -28,6 +31,7 @@ export default class Boat {
     this.length = length;
     this.halfWidth = length * 0.2;
     this.gap = length * BOAT_GAP;
+    this.trail = length * BOAT_TRAIL;
     this.obstacles = [];
     this.route = null;
     this.routeU = null;
@@ -101,7 +105,7 @@ export default class Boat {
     });
   }
 
-  update(delta, { progress, filling, sink, whale, under }) {
+  update(delta, { progress, filling, sink, whale, lead }) {
     this.time += delta;
     if (!this.loaded) return;
     if (progress === 0) {
@@ -114,7 +118,7 @@ export default class Boat {
       if (this.state === "waiting") return;
     }
 
-    const shown = this.state === "riding" ? this.updateRide() : this.updateRoam(delta, sink > 0 ? null : whale, under, sink);
+    const shown = this.state === "riding" ? this.updateRide() : this.updateRoam(delta, sink > 0 ? null : whale, lead, sink);
     this.body.visible = shown && sink < 1;
     if (!this.body.visible) return;
     this.rise = Math.max(0, this.rise - delta / 0.6);
@@ -190,16 +194,23 @@ export default class Boat {
     });
   }
 
-  updateRoam(delta, whale, under, sink) {
+  pace(route, lead) {
+    if (!lead) return BOAT_PATH_SPEED;
+    const ahead = route.wrap(lead.u - this.routeU) * route.length;
+    if (route.length - ahead < this.trail) return BOAT_PATH_SPEED * 0.3;
+    return clamp(lead.speed + (ahead - this.trail) * BOAT_CATCH, 0, BOAT_CHASE_SPEED);
+  }
+
+  updateRoam(delta, whale, lead, sink) {
     const position = this.position;
     const desired = new THREE.Vector2();
     const route = this.route?.ok ? this.route : null;
     let top = BOAT_ROAM_SPEED;
-    if (route && !under) {
+    if (route) {
       this.routeU = this.routeU === null ? route.closest(position.x, position.y) : route.closest(position.x, position.y, this.routeU);
       const target = route.pointAt(this.routeU + (this.length * BOAT_LOOK) / route.length);
       desired.copy(target).sub(position).normalize();
-      top = BOAT_PATH_SPEED;
+      top = this.pace(route, lead);
     } else {
       this.routeU = null;
       this.wander = clamp(this.wander + randFloatSpread(3) * delta, -1, 1);

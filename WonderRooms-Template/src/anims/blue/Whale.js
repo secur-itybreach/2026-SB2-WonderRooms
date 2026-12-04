@@ -124,10 +124,6 @@ export default class Whale {
     this.blowhole = new THREE.Vector3(0, this.length * 0.14, this.length * 0.32);
   }
 
-  get submerged() {
-    return this.state === "swim" && this.offset < -this.depth * 0.5;
-  }
-
   update(delta, water) {
     this.updateSplashes(delta);
     this.updateSpray(delta);
@@ -158,6 +154,7 @@ export default class Whale {
       x: this.position.x,
       z: this.position.y,
       speed: this.velocity,
+      u: this.u,
     });
     if (this.offset > -this.depth * 0.5 || this.state === "breach") this.prey = this.mover;
   }

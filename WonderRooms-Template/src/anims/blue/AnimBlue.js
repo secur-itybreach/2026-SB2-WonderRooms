@@ -89,7 +89,7 @@ export default class AnimBlue {
         filling: this.active && !this.draining,
         sink: this.sink,
         whale: this.whale.prey,
-        under: this.whale.submerged,
+        lead: this.whale.mover,
       });
       this.buoys.update(delta, { progress, sink: this.sink, movers: [this.whale.mover, this.boat.chaser] });
     }
