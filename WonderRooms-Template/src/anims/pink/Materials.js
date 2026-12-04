@@ -3,8 +3,11 @@ import * as THREE from "three";
 // Matériaux du couteau et de la spatule, refaits d'après les nodes Blender.
 
 // --- MÉTAL (Principled BSDF : Metallic 1, Roughness 0.5, Base Color gris clair) ---
-const METAL_COLOR = 0xe6e6e6;
+const METAL_COLOR = 0xf2f4f8;
 const METAL_ROUGHNESS = 0.5;
+const METAL_REFLECTION = 2.13;
+const METAL_LIGHT_SIZE = 92;
+const METAL_CONTRAST = 1.74;
 
 // --- NOIR (Principled BSDF : Metallic 0, Roughness 0.4 + Noise Texture → Bump) ---
 const BLACK_COLOR = 0x0a0a0a;
@@ -25,26 +28,39 @@ function studioEnvironment() {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
   canvas.height = 256;
+  drawStudio(canvas);
+  studio = new THREE.CanvasTexture(canvas);
+  studio.mapping = THREE.EquirectangularReflectionMapping;
+  studio.colorSpace = THREE.SRGBColorSpace;
+  return studio;
+}
+
+function drawStudio(canvas) {
   const context = canvas.getContext("2d");
   const sky = context.createLinearGradient(0, 0, 0, canvas.height);
   sky.addColorStop(0, "#ffffff");
-  sky.addColorStop(0.45, "#9aa0a8");
-  sky.addColorStop(0.55, "#5a5f66");
-  sky.addColorStop(1, "#141518");
+  sky.addColorStop(0.4, "#b4b9c0");
+  sky.addColorStop(0.5, "#3c4046");
+  sky.addColorStop(1, "#08090b");
   context.fillStyle = sky;
   context.fillRect(0, 0, canvas.width, canvas.height);
   // deux grandes lumières douces, comme des softbox
   for (const x of [0.2, 0.65]) {
-    const light = context.createRadialGradient(x * canvas.width, 70, 0, x * canvas.width, 70, 70);
+    const light = context.createRadialGradient(x * canvas.width, 70, 0, x * canvas.width, 70, METAL_LIGHT_SIZE);
     light.addColorStop(0, "rgba(255,255,255,1)");
     light.addColorStop(1, "rgba(255,255,255,0)");
     context.fillStyle = light;
     context.fillRect(0, 0, canvas.width, canvas.height);
   }
-  studio = new THREE.CanvasTexture(canvas);
-  studio.mapping = THREE.EquirectangularReflectionMapping;
-  studio.colorSpace = THREE.SRGBColorSpace;
-  return studio;
+  if (METAL_CONTRAST === 1) return;
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+  const { data } = pixels;
+  for (let index = 0; index < data.length; index += 4) {
+    for (let channel = 0; channel < 3; channel++) {
+      data[index + channel] = Math.min(255, Math.max(0, (data[index + channel] - 128) * METAL_CONTRAST + 128));
+    }
+  }
+  context.putImageData(pixels, 0, 0);
 }
 
 export function metalMaterial() {
@@ -53,6 +69,7 @@ export function metalMaterial() {
     metalness: 1,
     roughness: METAL_ROUGHNESS,
     envMap: studioEnvironment(),
+    envMapIntensity: METAL_REFLECTION,
   });
 }
 

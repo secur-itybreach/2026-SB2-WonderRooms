@@ -45,10 +45,10 @@ export default class CakeCap {
     geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setAttribute("reach", new THREE.Float32BufferAttribute(reaches, 1));
     geometry.setIndex(indices);
-    geometry.computeVertexNormals();
     const underside = geometry.clone();
     underside.setIndex(indices.slice().reverse());
     underside.computeVertexNormals();
+    geometry.dispose();
 
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 512;
@@ -83,19 +83,14 @@ ${shader.fragmentShader}`
         `);
     };
 
-    this.top = new THREE.Mesh(geometry, this.material);
-    this.top.name = "CakeCap";
-    this.top.receiveShadow = true;
     this.underside = new THREE.Mesh(underside, this.material);
     this.underside.name = "CakeUnderside";
     this.underside.receiveShadow = true;
   }
 
   dispose() {
-    for (const mesh of [this.top, this.underside]) {
-      mesh.removeFromParent();
-      mesh.geometry.dispose();
-    }
+    this.underside.removeFromParent();
+    this.underside.geometry.dispose();
     this.texture.dispose();
     this.material.dispose();
   }

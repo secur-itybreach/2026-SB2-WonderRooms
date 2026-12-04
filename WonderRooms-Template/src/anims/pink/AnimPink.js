@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import CakeCap from "./CakeCap.js";
+import CakeInside from "./CakeInside.js";
 import Candle from "./Candle.js";
 import Icing from "./Icing.js";
 import Knife from "./Knife.js";
@@ -9,8 +10,7 @@ import { createCakeSideMaterial } from "./CakeSideMaterial.js";
 import TerrainWall from "../shared/TerrainWall.js";
 import { Timeline, bounces, bump, easeInCubic, easeInOutCubic, easeInOutSine, easeInQuad, easeOutBack, easeOutCubic, easeOutQuad, segment } from "../shared/Motion.js";
 
-const CUT_RATIO = 0.36;
-const CUT_MARGIN = 0.03;
+const TABLE_GAP = -0.089;
 const TOP_SAMPLES = 64;
 const CAP_STEPS = 160;
 const TOP_BAND = 0.06;
@@ -35,7 +35,8 @@ const LIFT_END = 11.5 / DURATION_IN;
 const CARRY_START = 11.1 / DURATION_IN;
 const HOLD_START = 11.95 / DURATION_IN;
 const KNIFE_RESPONSE = 20;
-const HCUT_PITCH = 0.02;
+const HCUT_PITCH = 0;
+const HCUT_OFFSET = 0.001;
 const KNIFE_SIZE = 0.52;
 const SPRINKLE_COUNT = 120;
 const SPRINKLE_FALL = 0.45;
@@ -71,11 +72,12 @@ export default class AnimPink {
     this.offset = new THREE.Vector3();
     this.relative = new THREE.Vector3();
     this.walls = [];
+    this.insides = [];
     this.worldDelta = new THREE.Matrix4();
     this.normalMatrix = new THREE.Matrix3();
     this.projectedCorner = new THREE.Vector3();
 
-    Promise.all([mountain.ready, table?.ready, Knife.load(), Spatula.load()]).then(() => {
+    Promise.all([mountain.ready, table?.ready, Knife.load(), Spatula.load(), CakeInside.load()]).then(() => {
       if (this.disposed) return;
       const section = mountain.getSectionGroup(sectionId);
       const bounds = mountain.getSectionBounds(sectionId);
@@ -114,6 +116,7 @@ export default class AnimPink {
       this.knife.group.rotation.order = "YXZ";
       this.knifeScale = new THREE.Vector3().setScalar(this.size * KNIFE_SIZE);
       this.knife.group.visible = false;
+      this.cakeInside = new CakeInside(mountain.sourceMatrix);
 
       this.camera = camera;
       camera.updateWorldMatrix(true, false);
@@ -158,7 +161,7 @@ export default class AnimPink {
         }
       }
       const bladeThickness = PLATE_THICKNESS;
-      this.cutY = Math.max(sectionTop * CUT_RATIO, this.tableTop + bladeThickness + CUT_MARGIN);
+      this.cutY = this.tableTop + TABLE_GAP + bladeThickness;
       this.spatulaRestY = this.cutY - bladeThickness;
       this.spatula.group.position.y = this.spatulaRestY;
       blade.translate(new THREE.Vector3(0, this.spatulaRestY, 0));
@@ -357,7 +360,7 @@ export default class AnimPink {
     knife.position.copy(this.center)
       .addScaledVector(this.outward, depth)
       .addScaledVector(this.tiltAxis, this.horizontalCutWidth * (0.5 - sweep));
-    knife.position.y = this.cutY;
+    knife.position.y = this.cutY - PLATE_THICKNESS / 2 + HCUT_OFFSET;
     knife.rotation.set(-Math.PI / 2 + HCUT_PITCH, this.horizontalCutYaw + Math.PI + 0.1 * wobble, -knife.children[0].rotation.z);
     const appear = easeOutCubic(segment(time, 0, 0.13));
     const vanish = easeInCubic(segment(time, 0.86, 1));
@@ -396,7 +399,6 @@ export default class AnimPink {
         const clone = material.clone();
         clone.clippingPlanes = [...(material.clippingPlanes ?? []), bottomPlane];
         clone.clipShadows = true;
-        this.icing.patch(clone, rest);
         this.staticMaterials.push(clone);
         return clone;
       });
@@ -418,29 +420,34 @@ export default class AnimPink {
   addCut() {
     this.staticBottom.visible = true;
     this.cap = new CakeCap(this.bounds, this.heightAt, this.cutY, CAP_STEPS);
-    this.mountain.group.add(this.cap.top, this.cap.underside);
+    const cutTop = this.cakeInside.bottom(this.bounds, this.cutY);
+    this.mountain.group.add(cutTop, this.cap.underside);
     this.section.attach(this.cap.underside);
+    this.insides.push(cutTop);
     for (const { material, cut } of this.clipSets) material.clippingPlanes = cut;
 
     this.wallMaterial = createCakeSideMaterial();
     for (const { from, to, normal, neighbourId } of this.cuts) {
+      const wall = new TerrainWall({
+        heightAt: this.heightAt,
+        from,
+        to,
+        normal,
+        samples: CAP_STEPS,
+        bottom: this.cutY,
+        topBand: TOP_BAND,
+        material: this.wallMaterial,
+      });
+      this.mountain.group.add(wall.mesh);
+      this.section.attach(wall.mesh);
+      this.walls.push(wall);
+
       const neighbour = this.mountain.getSectionGroup(neighbourId);
-      for (const [parent, direction] of [[this.section, normal], [neighbour, { x: -normal.x, z: -normal.z }]]) {
-        if (!parent) continue;
-        const wall = new TerrainWall({
-          heightAt: this.heightAt,
-          from,
-          to,
-          normal: direction,
-          samples: CAP_STEPS,
-          bottom: this.cutY,
-          topBand: TOP_BAND,
-          material: this.wallMaterial,
-        });
-        this.mountain.group.add(wall.mesh);
-        parent.attach(wall.mesh);
-        this.walls.push(wall);
-      }
+      if (!neighbour) continue;
+      const side = this.cakeInside.side(from, to);
+      this.mountain.group.add(side);
+      neighbour.attach(side);
+      this.insides.push(side);
     }
   }
 
@@ -451,6 +458,11 @@ export default class AnimPink {
     this.cap.dispose();
     this.cap = null;
     for (const wall of this.walls) wall.dispose();
+    for (const mesh of this.insides) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+    }
+    this.insides = [];
     this.wallMaterial[0].userData.dispose();
     this.wallMaterial = null;
     this.walls = [];
@@ -526,7 +538,7 @@ export default class AnimPink {
     spatula.position.sub(this.pivot).applyQuaternion(this.tilt).add(this.pivot);
     spatula.quaternion.multiplyQuaternions(this.tilt, this.spatulaYaw);
 
-    const clearance = spatula.visible ? Math.max(0, this.tableTop + CUT_MARGIN - this.measureSpatula().min.y) : 0;
+    const clearance = spatula.visible ? Math.max(0, this.tableTop + TABLE_GAP - this.measureSpatula().min.y) : 0;
     spatula.position.y += clearance;
     this.offset.y += clearance;
 
@@ -560,6 +572,7 @@ export default class AnimPink {
     this.timeline.value = 0;
     this.moveSlice();
     this.removeCut();
+    this.cakeInside.dispose();
     this.icing.dispose();
     for (const { source, original, clones } of this.materialOverrides) {
       source.material = original;

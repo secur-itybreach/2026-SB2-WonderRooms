@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import PostProcess from "./PostProcess.js";
 
 export default class Stage {
   constructor(background) {
@@ -16,6 +17,7 @@ export default class Stage {
     this.renderer.shadowMap.enabled = true;
     this.renderer.localClippingEnabled = true;
     document.body.appendChild(this.renderer.domElement);
+    this.post = new PostProcess(this.renderer);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableRotate = false;
     this.controls.enablePan = false;
@@ -40,6 +42,7 @@ export default class Stage {
     this.camera.bottom = -halfHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    this.post.setSize(width, height);
   }
 
   start(update) {
@@ -52,13 +55,14 @@ export default class Stage {
 
   render(scene) {
     this.controls.update();
-    this.renderer.render(scene, this.camera);
+    this.post.render(scene, this.camera);
   }
 
   dispose() {
     window.removeEventListener("resize", this.onResize);
     this.renderer.setAnimationLoop(null);
     this.controls.dispose();
+    this.post.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
