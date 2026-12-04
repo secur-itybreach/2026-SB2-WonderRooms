@@ -92,11 +92,16 @@ const RING_COLOR = [1.0, 0.08, 0.04]; // anneaux au sol : rouge, vert, bleu de 0
 const RING_INTENSITY = 2.2;
 const RING_OPACITY = 0.7;
 const BEAM_RADIUS = 0.35;
+const BEAM_WIDTH = 0.6;
 const EMITTER_OFFSET = 0.08;
 const MIN_BEAM_LENGTH = 0.001;
 const RING_COUNT = 2;
 const RING_SPEED = 0.9;
 const RING_LIFT = 0.012;
+const SWEEP_REACH = 1.5;
+const SWEEP_TILT = THREE.MathUtils.degToRad(65);
+const SWEEP_START = 0.2;
+const SWEEP_END = 0.85;
 
 // --- LIGNES SUR LA MONTAGNE : un cercle de lignes apparaît sous chaque scan puis disparaît ---
 const SPOT_COUNT = 4; // nombre de cercles en même temps (un par OVNI + ceux qui s'effacent)
@@ -118,6 +123,9 @@ const { clamp, damp, lerp } = THREE.MathUtils;
 const pathPosition = new THREE.Vector3();
 const streakDirection = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
+const DOWN = new THREE.Vector3(0, -1, 0);
+const beamDirection = new THREE.Vector3();
+const beamTilt = new THREE.Quaternion();
 const stretchMatrix = new THREE.Matrix4();
 const moveMatrix = new THREE.Matrix4();
 
@@ -166,6 +174,8 @@ export default class AnimRed {
         zMax: bounds.zMax - depth * TARGET_INSET,
       };
       this.ufoScale = Math.min(width, depth) * UFO_SIZE_RATIO;
+      this.peak = this.findPeak(bounds);
+      this.footprint = BEAM_RADIUS * BEAM_WIDTH * this.ufoScale;
       this.zapDistance =
         ZAP_DISTANCE *
         Math.hypot(this.area.xMax - this.area.xMin, this.area.zMax - this.area.zMin);
@@ -226,6 +236,8 @@ export default class AnimRed {
           hasBase: false,
           step: 0,
           spot: null,
+          sweep: null,
+          hit: new THREE.Vector2(),
           zap: false, // l'étape en cours est un zap
           idle: false, // l'étape en cours est une attente sans scan
           moveTime: ENTRY_HOLD,
@@ -285,6 +297,7 @@ export default class AnimRed {
       this.setMove(entry, index, start, ENTRY_HOLD + index * ENTRY_STAGGER);
       entry.stepStart = 0;
       entry.spot = null;
+      entry.sweep = null;
       entry.placed = false;
       entry.hasBase = false;
       entry.streakLevel = 0;
@@ -404,6 +417,39 @@ export default class AnimRed {
     return lift;
   }
 
+  findPeak({ xMin, xMax, zMin, zMax }) {
+    const peak = { x: (xMin + xMax) / 2, z: (zMin + zMax) / 2, y: -Infinity };
+    for (let i = 0; i <= 48; i++) {
+      for (let j = 0; j <= 48; j++) {
+        const x = lerp(xMin, xMax, i / 48);
+        const z = lerp(zMin, zMax, j / 48);
+        const y = this.mountain.heightAt(x, z) ?? -Infinity;
+        if (y > peak.y) Object.assign(peak, { x, z, y });
+      }
+    }
+    return peak;
+  }
+
+  planSweep(x, y, z) {
+    const dx = this.peak.x - x;
+    const dz = this.peak.z - z;
+    const distance = Math.hypot(dx, dz);
+    if (distance < 1e-4) return { x: 0, z: 0, reach: 0 };
+    const ux = dx / distance;
+    const uz = dz / distance;
+    const limit = Math.min(distance, SWEEP_REACH * this.ufoScale);
+    const emitter = y - EMITTER_OFFSET * this.ufoScale;
+    const slope = Math.tan(SWEEP_TILT);
+    let reach = 0;
+    for (let step = 1; step <= 24; step++) {
+      const along = (limit * step) / 24;
+      const drop = emitter - (this.mountain.heightAt(x + ux * along, z + uz * along) ?? 0);
+      if (along > drop * slope) break;
+      reach = along;
+    }
+    return { x: ux, z: uz, reach };
+  }
+
   // relief le plus haut sous tout le disque de l'OVNI (centre + deux cercles autour)
   groundUnder(x, z) {
     const radius = CLEARANCE_RADIUS * UFO_WIDTH * this.ufoScale;
@@ -429,7 +475,6 @@ export default class AnimRed {
       x,
       z,
       radius: 0,
-      maxRadius: 0,
       front: 0,
       strength: 1,
       owned: true,
@@ -476,6 +521,7 @@ export default class AnimRed {
         this.planNext(entry, index);
         if (entry.spot) entry.spot.owned = false; // le cercle finit de s'effacer tout seul
         entry.spot = null;
+        entry.sweep = null;
       }
       const { stepLength } = entry;
       const move = clamp(local / entry.moveTime, 0, 1);
@@ -614,31 +660,34 @@ export default class AnimRed {
       ufo.setBeam(beam);
       ufo.setGlow(descent * (0.35 + 0.65 * Math.max(beam, zap?.flare ?? 0)));
       ufo.setLights(lightPhase + phase);
-      ufo.beam.quaternion.copy(group.quaternion).invert();
       entry.beam = beam;
-      entry.ground = this.mountain.heightAt(x, z);
-      entry.beamLength = Math.max(
-        MIN_BEAM_LENGTH,
-        (y - entry.ground) / this.ufoScale - EMITTER_OFFSET,
+      if (scanning && !entry.sweep) entry.sweep = this.planSweep(x, y, z);
+      const reach = entry.sweep
+        ? entry.sweep.reach * easeInOutSine(segment(scanT, SWEEP_START, SWEEP_END))
+        : 0;
+      const { hit } = entry;
+      hit.set(x + (entry.sweep?.x ?? 0) * reach, z + (entry.sweep?.z ?? 0) * reach);
+      entry.ground = this.mountain.heightAt(hit.x, hit.y);
+      beamDirection.set(
+        hit.x - x,
+        entry.ground - (y - EMITTER_OFFSET * this.ufoScale),
+        hit.y - z,
       );
-      if (beam > 0) {
-        ufo.setBeamLength(entry.beamLength);
-        const breathe = 1 + 0.07 * Math.sin(this.time * 6.5 + phase);
-        ufo.beam.scale.x *= breathe;
-        ufo.beam.scale.z *= breathe;
-      }
+      entry.beamLength = Math.max(MIN_BEAM_LENGTH, beamDirection.length() / this.ufoScale);
+      ufo.beam.quaternion
+        .copy(group.quaternion)
+        .invert()
+        .multiply(beamTilt.setFromUnitVectors(DOWN, beamDirection.normalize()));
+      if (beam > 0) ufo.setBeamLength(entry.beamLength, BEAM_WIDTH);
 
       // --- cercle de lignes qui grandit sous le rayon ---
       if (scanning && beam > 0.05 && !entry.spot)
-        entry.spot = this.addSpot(x, z);
+        entry.spot = this.addSpot(hit.x, hit.y);
       if (entry.spot) {
+        entry.spot.x = hit.x;
+        entry.spot.z = hit.y;
         const grow = easeOutCubic(segment(scanT, 0.05, 0.6));
-        const footprint = BEAM_RADIUS * entry.beamLength * this.ufoScale;
-        entry.spot.maxRadius = Math.max(
-          entry.spot.maxRadius,
-          footprint * SPOT_SIZE,
-        );
-        entry.spot.radius = entry.spot.maxRadius * grow;
+        entry.spot.radius = this.footprint * SPOT_SIZE * grow;
         entry.spot.front = scanning ? bump(grow) * beam : 0;
         // le vert s'efface quand le scan se termine
         entry.spot.strength =
@@ -774,9 +823,8 @@ export default class AnimRed {
       mesh.visible = entry.beam > 0.01 && entry.ufo.group.visible;
       if (!mesh.visible) continue;
       const cycle = (this.time * RING_SPEED + offset + owner * 0.31) % 1;
-      const footprint = BEAM_RADIUS * entry.beamLength * this.ufoScale;
-      const radius = footprint * lerp(0.25, 1.05, easeOutCubic(cycle));
-      const { x, z } = entry.ufo.group.position;
+      const radius = this.footprint * lerp(0.25, 1.05, easeOutCubic(cycle));
+      const { x, y: z } = entry.hit;
       mesh.position.set(x, 0, z);
       mesh.scale.set(radius, 1, radius);
       mesh.material.opacity = RING_OPACITY * entry.beam * bump(cycle) * (1 - cycle);

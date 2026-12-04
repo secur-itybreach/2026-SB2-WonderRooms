@@ -205,8 +205,8 @@ export default class Ufo {
     this.glowMaterial.emissiveIntensity = 2.4 * THREE.MathUtils.clamp(t, 0, 1);
   }
 
-  setBeamLength(length) {
-    this.beam.scale.setScalar(Math.max(length, 0.001));
+  setBeamLength(length, width = length) {
+    this.beam.scale.set(Math.max(width, 0.001), Math.max(length, 0.001), Math.max(width, 0.001));
   }
 
   // cercles du bord : vague qui tourne / hublots : clignotent ensemble
