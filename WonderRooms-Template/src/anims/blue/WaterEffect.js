@@ -3,6 +3,9 @@ import { easeOutQuad } from "../shared/Motion.js";
 
 const { smoothstep, clamp, lerp } = THREE.MathUtils;
 const RIM = 16;
+const SPLASHES = 4;
+const SPLASH_LIFE = 1.5;
+const SPLASH_DRIFT = new THREE.Vector2(-Math.SQRT1_2, Math.SQRT1_2).multiplyScalar(0.22 / 1.5);
 
 export default class WaterEffect {
   constructor({
@@ -37,14 +40,18 @@ export default class WaterEffect {
       return new THREE.Vector4(ground(x, zMin), ground(x, zMax), ground(xMin, z), ground(xMax, z));
     });
     let lowest = 0;
+    let highest = 0;
     for (let i = 0; i <= 24; i++) {
       for (let j = 0; j <= 24; j++) {
         const x = lerp(xMin, xMax, i / 24);
         const z = lerp(zMin, zMax, j / 24);
-        lowest = Math.min(lowest, ground(x, z) - this.baseAt(x, z));
+        const height = ground(x, z) - this.baseAt(x, z);
+        lowest = Math.min(lowest, height);
+        highest = Math.max(highest, height);
       }
     }
     this.drainLevel = lowest - ripple - 0.02;
+    this.wetTop = highest + 0.2;
     this.fillLevel = depth;
     this.crestEnd = Math.max(crestEnd, depth);
     this.peakTop = Math.max(crest, this.crestEnd);
@@ -75,10 +82,13 @@ export default class WaterEffect {
       uEdge: { value: this.edge },
       uRim: { value: this.rim },
       uCrestFoam: { value: 1 },
+      uWet: { value: this.wetTop },
       uFoam: { value: new THREE.Color().setHSL(hsl.h, 0.35, 0.92) },
       uWater: { value: tone(0.9, 0.44) },
       uWaterDark: { value: tone(0.95, 0.34) },
+      uSplash: { value: Array.from({ length: SPLASHES }, () => new THREE.Vector4()) },
     };
+    this.splashes = Array.from({ length: SPLASHES }, () => ({ x: 0, z: 0, size: 0, age: SPLASH_LIFE }));
 
     this.entries = mountain.getSectionMeshes(sectionId).map((mesh) => {
       const originals = mesh.material;
@@ -165,6 +175,22 @@ export default class WaterEffect {
     }
   }
 
+  splash(x, z, size) {
+    const slot = this.splashes.reduce((a, b) => (b.age > a.age ? b : a));
+    Object.assign(slot, { x: x + this.origin.x, z: z + this.origin.z, size, age: 0 });
+  }
+
+  updateSplashes(delta) {
+    this.splashes.forEach((splash, i) => {
+      splash.age = Math.min(splash.age + delta, SPLASH_LIFE);
+      splash.x += SPLASH_DRIFT.x * delta;
+      splash.z += SPLASH_DRIFT.y * delta;
+      const t = splash.age / SPLASH_LIFE;
+      const radius = splash.size * (0.26 + 0.8 * easeOutQuad(t));
+      this.uniforms.uSplash.value[i].set(splash.x, splash.z, radius, 1 - t * t);
+    });
+  }
+
   behind(x, z) {
     const u = this.uniforms;
     const across = x * this.side.x + z * this.side.y;
@@ -244,6 +270,7 @@ uniform float uTail;
 uniform float uRipple;
 uniform vec4 uBounds;
 uniform float uEdge;
+uniform float uWet;
 uniform vec4 uRim[SEA_RIM];
 
 vec4 seaRim(float t) {
@@ -304,14 +331,17 @@ vSeaOpen = 0.0;
     transformed += inverse(mat3(modelMatrix)) * vec3(0.0, depth, 0.0);
     vSeaDepth = depth;
     vSeaCrest = sea.y * seaWeight;
-    vSeaDamp = smoothstep(-0.35, 0.0, behind) * seaWeight;
+    float seaDry = smoothstep(0.0, 0.03, vSeaPos.y - seaBase(seaXz) - uWet);
+    vSeaDamp = smoothstep(-0.35, 0.0, behind) * seaWeight * (1.0 - seaDry);
     vSeaOpen = sea.z * smoothstep(0.5, 1.0, seaTaper);
   }
 }
 `;
 
 const FRAGMENT_PARS = `
+#define SEA_SPLASHES ${SPLASHES}
 uniform float uTime;
+uniform vec4 uSplash[SEA_SPLASHES];
 uniform vec3 uFoam;
 uniform vec3 uWater;
 uniform vec3 uWaterDark;
@@ -342,6 +372,19 @@ float seaBlobs(vec2 q, float t) {
   return smoothstep(0.13, 0.23, seaNoise(p));
 }
 
+float seaSplash(vec2 xz, vec2 q, float t) {
+  vec2 wobble = seaWarp(q, 2.4, t * 2.0);
+  float foam = 0.0;
+  for (int i = 0; i < SEA_SPLASHES; i++) {
+    vec4 splash = uSplash[i];
+    if (splash.w <= 0.0) continue;
+    float edge = splash.z * (1.0 + 0.3 * wobble.x);
+    float ring = max(0.0, 1.0 - abs(length(xz - splash.xy) - edge) / (splash.z * 0.3));
+    foam = max(foam, ring * (splash.w + 0.5 * wobble.y));
+  }
+  return foam;
+}
+
 vec3 seaWater(vec2 q, float t, float pattern) {
   vec3 water = uWater * (1.0 + 0.07 * pattern * seaNoise(q * 2.7 + vec2(t * 0.06, -t * 0.04)));
   return mix(water, uWaterDark, seaBlobs(q, t) * 0.7 * pattern);
@@ -355,10 +398,11 @@ const FRAGMENT_MAIN = `
   normal = normalize(mix(normal, seaFacet, seaWet));
   diffuseColor.rgb *= 1.0 - 0.3 * vSeaDamp * (1.0 - seaWet);
 
+  vec2 seaTop = vec2(dot(vSeaPos.xz, vec2(0.7071, -0.7071)), dot(vSeaPos.xz, vec2(0.7071, 0.7071)));
   float shore = 1.0 - smoothstep(0.006, 0.02, vSeaDepth);
   float crest = smoothstep(0.35, 0.8, vSeaCrest) * uCrestFoam;
-  float foam = smoothstep(0.4, 0.65, max(shore, crest));
-  vec2 seaTop = vec2(dot(vSeaPos.xz, vec2(0.7071, -0.7071)), dot(vSeaPos.xz, vec2(0.7071, 0.7071)));
+  float splash = seaSplash(vSeaPos.xz, seaTop, uTime);
+  float foam = smoothstep(0.4, 0.65, max(max(shore, crest), splash));
   vec3 water = mix(seaWater(seaTop, uTime, clamp(vSeaOpen, 0.0, 1.0)), uFoam, foam);
 
   diffuseColor.rgb = mix(diffuseColor.rgb, water, seaWet);

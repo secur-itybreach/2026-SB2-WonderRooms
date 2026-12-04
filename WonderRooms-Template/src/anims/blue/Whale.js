@@ -15,6 +15,7 @@ const WHALE_BREACH_PEAK = 0.3;
 const WHALE_BREACH_EVERY = [6, 10];
 const WHALE_BREACH_TIME = 2.8;
 const WHALE_DIVE_MIN = 1.2;
+const WHALE_BREACH_DIVE = 2.5;
 // ondulation de la queue
 const WHALE_WIGGLE = 0.07;
 // bord : distance au rivage (× longueur) et angle (cap · normale sortante) qui font plonger
@@ -25,10 +26,11 @@ const WHALE_UNDER_BOAT = 1.3;
 const WHALE_UNDER_CONE = 0.7;
 
 export default class Whale {
-  constructor({ file, mountain, length = 0.6, surfaceAt = null, canSwim = null }) {
+  constructor({ file, mountain, length = 0.6, surfaceAt = null, canSwim = null, splash = null }) {
     this.mountain = mountain;
     this.surfaceAt = surfaceAt ?? ((x, z) => mountain.heightAt(x, z));
     this.canSwim = canSwim ?? (() => true);
+    this.onSplash = splash ?? (() => {});
     this.length = length;
     this.route = null;
     this.shoreDive = null;
@@ -63,7 +65,7 @@ export default class Whale {
     this.mover = null;
     this.preyInfo = { x: 0, z: 0, speed: 0 };
     this.goal = new THREE.Quaternion();
-    this.createSplashes();
+    this.nose = new THREE.Vector3();
     this.createSpray();
 
     new GLTFLoader().load(file, (gltf) => {
@@ -84,20 +86,6 @@ export default class Whale {
       pivot.add(model);
       this.body.add(pivot);
       this.loaded = true;
-    });
-  }
-
-  createSplashes() {
-    this.splashGeometry = new THREE.RingGeometry(0.75, 1, 48).rotateX(-Math.PI / 2);
-    this.splashes = Array.from({ length: 4 }, () => {
-      const mesh = new THREE.Mesh(
-        this.splashGeometry,
-        new THREE.MeshBasicMaterial({ color: "#eef8ff", transparent: true, depthWrite: false }),
-      );
-      mesh.visible = false;
-      mesh.userData.age = 0;
-      this.group.add(mesh);
-      return mesh;
     });
   }
 
@@ -125,7 +113,6 @@ export default class Whale {
   }
 
   update(delta, water) {
-    this.updateSplashes(delta);
     this.updateSpray(delta);
     this.prey = null;
     this.mover = null;
@@ -256,7 +243,6 @@ export default class Whale {
     if (!this.surfaced && this.offset > this.swimLevel - this.length * 0.08) {
       this.surfaced = true;
       this.blow = 0.6;
-      this.splash(new THREE.Vector3(p.x, 0, p.y));
     }
     if (leaving && this.offset < -this.depth * 1.25) {
       this.hide(0.5);
@@ -284,14 +270,7 @@ export default class Whale {
       route.pointAt(u, point);
       if (boat && Math.hypot(boat.x - point.x, boat.z - point.y) < gap) return false;
     }
-    const tip = this.length * 0.4;
-    this.path = {
-      from: this.u,
-      crossings: [
-        { at: t0 + 0.02, shift: tip },
-        { at: 1 - t0 - 0.06, shift: -tip },
-      ],
-    };
+    this.path = { from: this.u, splashed: false };
     this.progress = t0;
     this.speed = 1;
     this.velocity = this.arcLength / WHALE_BREACH_TIME;
@@ -310,26 +289,26 @@ export default class Whale {
     if (this.progress >= end) {
       this.u = this.route.wrap(this.routeAt(end));
       this.follow(delta);
+      const exit = this.pointAt(end);
+      const before = this.pointAt(end - 0.03);
+      this.pitch = Math.atan2(exit.y - before.y, Math.hypot(exit.x - before.x, exit.z - before.z));
       this.offset = this.swimLevel;
+      this.dive = WHALE_BREACH_DIVE;
       this.breachTimer = randFloat(...WHALE_BREACH_EVERY);
       this.state = "swim";
-      this.snap = true;
       return;
     }
 
-    for (const crossing of this.path.crossings) {
-      if (!crossing.done && this.progress >= crossing.at) {
-        crossing.done = true;
-        const point = this.pointAt(crossing.at);
-        const tangent = this.route.tangentAt(this.routeAt(crossing.at));
-        point.x += tangent.x * crossing.shift;
-        point.z += tangent.y * crossing.shift;
-        this.splash(point);
-      }
-    }
     this.u = this.route.wrap(this.routeAt(this.progress));
     this.follow(delta);
     this.place(this.progress);
+    if (!this.path.splashed && this.progress > 0.5) {
+      const nose = this.nose.set(0, 0, this.length * 0.5).applyQuaternion(this.body.quaternion).add(this.body.position);
+      if (nose.y <= this.surfaceAt(nose.x, nose.z)) {
+        this.path.splashed = true;
+        this.onSplash(nose.x, nose.z, this.length);
+      }
+    }
     if (active && this.progress > 0.42 && this.progress < 0.62) this.emitSpray(delta);
   }
 
@@ -431,38 +410,6 @@ export default class Whale {
     this.goal.copy(this.body.quaternion);
     if (this.snap) this.snap = false;
     else this.body.quaternion.copy(before).slerp(this.goal, 1 - Math.exp(-10 * delta));
-  }
-
-  splash(point) {
-    const mesh =
-      this.splashes.find((m) => !m.visible) ??
-      this.splashes.reduce((a, b) => (a.userData.age > b.userData.age ? a : b));
-    const { x, z } = point;
-    const e = 0.05;
-    const normal = new THREE.Vector3(
-      this.surfaceAt(x - e, z) - this.surfaceAt(x + e, z),
-      2 * e,
-      this.surfaceAt(x, z - e) - this.surfaceAt(x, z + e),
-    ).normalize();
-    mesh.position.set(x, this.surfaceAt(x, z) + 0.01, z);
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
-    mesh.userData.age = 0;
-    mesh.visible = true;
-  }
-
-  updateSplashes(delta) {
-    const lifetime = 1.3;
-    for (const mesh of this.splashes) {
-      if (!mesh.visible) continue;
-      mesh.userData.age += delta;
-      const t = mesh.userData.age / lifetime;
-      if (t >= 1) {
-        mesh.visible = false;
-        continue;
-      }
-      mesh.scale.setScalar(this.length * (0.3 + 0.9 * t));
-      mesh.material.opacity = 0.75 * (1 - t) ** 2;
-    }
   }
 
   dispose() {

@@ -9,8 +9,9 @@ import WhalePath from "./WhalePath.js";
 const DURATION_IN = 3;
 const DURATION_OUT = 3.4;
 const SINK_SHARE = 0.35;
+const WET_BAND = 0.02;
 
-const { damp, clamp } = THREE.MathUtils;
+const { damp, clamp, lerp } = THREE.MathUtils;
 
 export default class AnimBlue {
   constructor({ mountain, sectionId, color = "#3a86e8" }) {
@@ -29,6 +30,7 @@ export default class AnimBlue {
       mountain,
       surfaceAt: (x, z) => this.surfaceAt(x, z),
       canSwim: (x, z) => this.water?.inPool(x, z) ?? false,
+      splash: (x, z, size) => this.water?.splash(x, z, size),
     });
     mountain.group.add(this.whale.group);
 
@@ -116,8 +118,10 @@ export default class AnimBlue {
     u.uTime.value = this.time;
     u.uFront.value = this.front;
     u.uFill.value = level;
+    u.uWet.value = lerp(level + WET_BAND, water.wetTop, smootherstep(segment(drain, 1 - SINK_SHARE, 1)));
     u.uWaveTop.value = this.waveTop;
     u.uCrestFoam.value = smootherstep(segment((this.waveTop - water.fillLevel) / (water.peakTop - water.fillLevel), 0.03, 0.2));
+    water.updateSplashes(delta);
     if (this.warmFrames > 0) {
       this.warmFrames--;
       return;
