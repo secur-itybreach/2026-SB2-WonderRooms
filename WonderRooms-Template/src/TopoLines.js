@@ -5,6 +5,7 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 
 const STORAGE_KEY = "wonderrooms.topoLines.v2";
+const BLACK_SHARD_TRAVEL = 0.3;
 
 const DEFAULTS = {
   spacing: 0.12,
@@ -16,6 +17,7 @@ const DEFAULTS = {
   lift: 0.004,
   intensity: 1,
   opacity: 1,
+  blackDim: 0.35,
   zones: {
     orange: { color: "#e88b35", intensity: 1, opacity: 1, visible: true },
     black: { color: "#ffffff", intensity: 1, opacity: 1, visible: true },
@@ -27,8 +29,11 @@ const DEFAULTS = {
 };
 
 export default class TopoLines {
-  constructor({ mountain, gui = false }) {
+  constructor({ mountain, stations = [], gui = false }) {
     this.mountain = mountain;
+    this.stations = stations;
+    this.suction = null;
+    this.fades = Object.fromEntries(Object.keys(DEFAULTS.zones).map((id) => [id, 1]));
     this.settings = this.load();
     this.disposed = false;
     this.group = new THREE.Group();
@@ -91,13 +96,52 @@ export default class TopoLines {
     this.group.position.y = s.lift;
     for (const [id, zone] of Object.entries(this.zones)) {
       const config = s.zones[id];
+      const fade = this.fades[id];
       for (const [lines, width] of [[zone.minor, s.width], [zone.major, s.indexWidth]]) {
-        lines.visible = config.visible;
+        lines.visible = config.visible && fade > 0;
         lines.material.color.set(config.color).multiplyScalar(config.intensity * s.intensity);
-        lines.material.opacity = config.opacity * s.opacity;
+        lines.material.opacity = config.opacity * s.opacity * fade;
         lines.material.linewidth = width;
       }
     }
+  }
+
+  update() {
+    const pink = this.stations.find((station) => station.id === "pink");
+    const icing = pink?.anim?.icing?.uniforms?.uIcing?.value ?? 0;
+    const red = this.stations.find((station) => station.id === "red");
+    const scan = red?.anim?.scan?.redScanStrength?.value ?? 0;
+    const pinkFade = 1 - THREE.MathUtils.clamp(icing, 0, 1);
+    const redFade = 1 - THREE.MathUtils.clamp(scan, 0, 1);
+    const green = this.stations.find((station) => station.id === "green")?.anim;
+    const built = green?.drops?.some((drop) => drop.faller.present) ?? false;
+    const greenFade = built ? 0 : 1 - THREE.MathUtils.smoothstep(green?.growth ?? 0, 0.7, 1);
+    const black = this.stations.find((station) => station.id === "black")?.anim;
+    const blackAmount = THREE.MathUtils.smoothstep(black?.progress ?? 0, 0, 0.13);
+    const blackFade = THREE.MathUtils.lerp(1, this.settings.blackDim, blackAmount);
+    if (pinkFade !== this.fades.pink || redFade !== this.fades.red || greenFade !== this.fades.green || blackFade !== this.fades.black) {
+      this.fades.pink = pinkFade;
+      this.fades.red = redFade;
+      this.fades.green = greenFade;
+      this.fades.black = blackFade;
+      this.apply();
+    }
+
+    if (!this.suction && black?.mask && black.hole && black.bounds) this.attachSuction(black);
+    if (this.suction) this.suction.suckProgress.value = black.dissolving ? black.progress : 0;
+  }
+
+  attachSuction(anim) {
+    const { xMin, xMax, zMin, zMax } = anim.bounds;
+    this.suction = {
+      suckProgress: { value: 0 },
+      suckMask: { value: anim.mask },
+      suckBounds: { value: new THREE.Vector4(xMin, zMin, 1 / (xMax - xMin), 1 / (zMax - zMin)) },
+      suckPivot: { value: anim.hole.group.position },
+      suckSize: { value: anim.size },
+    };
+    const zone = this.zones.black;
+    for (const lines of [zone.minor, zone.major]) applySuction(lines.material, this.suction);
   }
 
   createGui() {
@@ -115,6 +159,7 @@ export default class TopoLines {
     gui.add(s, "lift", 0, 0.03, 0.0005).name("Décollement").listen().onChange(look);
     gui.add(s, "intensity", 0, 5, 0.01).name("Intensité globale").listen().onChange(look);
     gui.add(s, "opacity", 0, 1, 0.01).name("Opacité globale").listen().onChange(look);
+    gui.add(s, "blackDim", 0, 1, 0.01).name("Opacité pendant le trou noir").listen().onChange(look);
     for (const [id, zone] of Object.entries(s.zones)) {
       const folder = gui.addFolder(id).close();
       folder.add(zone, "visible").name("Visible").listen().onChange(look);
@@ -156,6 +201,60 @@ export default class TopoLines {
       }
     }
   }
+}
+
+function applySuction(material, uniforms) {
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = `
+      uniform float suckProgress;
+      uniform sampler2D suckMask;
+      uniform vec4 suckBounds;
+      uniform vec3 suckPivot;
+      uniform float suckSize;
+      varying float vSuck;
+      float suckHash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+      float suckSegment(float t, float a, float b) { return clamp((t - a) / (b - a), 0.0, 1.0); }
+      vec3 suckPoint(vec3 p, out float keep) {
+        keep = 1.0;
+        if (suckProgress <= 0.0) return p;
+        float departure = texture2D(suckMask, (p.xz - suckBounds.xy) * suckBounds.zw).r;
+        if (departure <= 0.0) { keep = 0.0; return p; }
+        float t = clamp((suckProgress - departure) / ${BLACK_SHARD_TRAVEL.toFixed(3)}, 0.0, 1.0);
+        float liftT = 1.0 - pow(1.0 - suckSegment(t, 0.0, 0.45), 3.0);
+        float pull = pow(suckSegment(t, 0.08, 1.0), 3.0);
+        float turns = mix(0.9, 1.5, suckHash(departure * 97.0));
+        float rise = mix(0.22, 0.4, suckHash(departure * 131.0));
+        float spiral = t * t * turns * 6.2831853;
+        vec3 d = p - suckPivot;
+        float c = cos(spiral);
+        float s = sin(spiral);
+        vec3 r = vec3(d.x * c + d.z * s, d.y, -d.x * s + d.z * c) * (1.0 - pull) + suckPivot;
+        r.y += suckSize * rise * liftT * (1.0 - pull);
+        keep = t >= 1.0 ? 0.0 : 1.0 - pow(suckSegment(t, 0.5, 1.0), 3.0);
+        return r;
+      }
+      ${shader.vertexShader
+        .replace("vec4 start = modelViewMatrix * vec4( instanceStart, 1.0 );", `
+          float suckKeepA;
+          float suckKeepB;
+          vec3 suckA = suckPoint(instanceStart, suckKeepA);
+          vec3 suckB = suckPoint(instanceEnd, suckKeepB);
+          vSuck = min(suckKeepA, suckKeepB);
+          vec4 start = modelViewMatrix * vec4( suckA, 1.0 );`)
+        .replace("vec4 end = modelViewMatrix * vec4( instanceEnd, 1.0 );", "vec4 end = modelViewMatrix * vec4( suckB, 1.0 );")}
+    `;
+    shader.fragmentShader = `
+      varying float vSuck;
+      ${shader.fragmentShader.replace(
+        "gl_FragColor = vec4( diffuseColor.rgb, alpha );",
+        `if (vSuck <= 0.001) discard;
+         gl_FragColor = vec4( diffuseColor.rgb, alpha * vSuck );`,
+      )}
+    `;
+  };
+  material.customProgramCacheKey = () => "topo-black-suction";
+  material.needsUpdate = true;
 }
 
 function createLines() {
