@@ -1,11 +1,14 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
+import TableLight from "./TableLight.js";
+
 const defaultFile = new URL("./3D_Models/NewLighting/FullRedTableFinal.glb", import.meta.url).href;
 const defaultScale = 7.6 / 7770.48 * 1000;
 const defaultRotation = -Math.PI / 2;
 const mountainBaseOffset = 0.2;
 const FALLBACK_COLOR = 0x14161b;
+const metallicParts = /^(RedTable|LED_PLATE(?:-[2-4])?|DiagonalPannel[1-4]|Corner[1-3]|Screw[1-8])$/;
 
 const textureFiles = import.meta.glob("./3D_Models/NewLighting/Image_textures/Table/**/*.png", {
   eager: true,
@@ -31,8 +34,10 @@ export default class TableModel {
     this.group.scale.setScalar(scale);
     this.group.position.set(x, y, z);
     this.group.rotation.y = rotation;
+    this.tableLight = new TableLight(this.group);
     this.disposed = false;
     this.lit = lit;
+    this.metallic = true;
     this.roughness = roughness;
     this.parts = new Map();
     this.materials = new Map();
@@ -75,7 +80,14 @@ export default class TableModel {
       const map = maps.get(textureUrls.get(normalizeName(mesh.name))) ?? null;
       if (!map) untextured.push(mesh.name);
       if (!this.materials.has(map)) this.materials.set(map, this.createMaterials(map));
-      this.parts.set(mesh.name, { mesh, map });
+      const metallicMaterial = map && metallicParts.test(mesh.name)
+        ? new THREE.MeshStandardMaterial({ map, metalness: 1.0, roughness: 0.5 })
+        : null;
+      if (metallicMaterial) {
+        this.tableLight.applyTo(metallicMaterial);
+        if (mesh.name === "RedTable") restoreButtonSideFinish(mesh.geometry, metallicMaterial, this.roughness);
+      }
+      this.parts.set(mesh.name, { mesh, map, metallicMaterial });
     }
     if (untextured.length) console.warn(`Untextured table meshes: ${untextured.join(", ")}`);
 
@@ -129,14 +141,17 @@ export default class TableModel {
     this.debugPanel = panel;
   }
 
-  applyPartMaterial(name, { mesh, map }) {
+  applyPartMaterial(name, { mesh, map, metallicMaterial }) {
     const activeMap = this.showGrid ? this.gridMap : map;
-    const materials = this.partMaterialOverrides.get(name) ?? this.materials.get(activeMap);
-    const material = this.lit ? materials.lit : materials.unlit;
+    const defaults = this.materials.get(activeMap);
+    const overrides = this.partMaterialOverrides.get(name);
+    const metal = this.metallic && !this.showGrid ? metallicMaterial : null;
+    const material = this.lit ? overrides?.lit ?? metal ?? defaults.lit : overrides?.unlit ?? defaults.unlit;
     if (material.map !== activeMap) {
       material.map = activeMap;
       material.needsUpdate = true;
     }
+    if (material.isMeshStandardMaterial && material !== metallicMaterial) this.tableLight.applyTo(material);
     mesh.material = material;
     mesh.castShadow = this.lit;
     mesh.receiveShadow = this.lit;
@@ -148,11 +163,17 @@ export default class TableModel {
     for (const [name, part] of this.parts) this.applyPartMaterial(name, part);
   }
 
+  setMetallic(metallic) {
+    this.metallic = metallic;
+    this.setLit(this.lit);
+  }
+
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
     const geometries = new Set(Array.from(this.parts.values(), ({ mesh }) => mesh.geometry));
     for (const geometry of geometries) geometry.dispose();
+    for (const { metallicMaterial } of this.parts.values()) metallicMaterial?.dispose();
     for (const [map, { lit, unlit }] of this.materials) {
       lit.dispose();
       unlit.dispose();
@@ -165,6 +186,32 @@ export default class TableModel {
     this.group.clear();
     this.group.removeFromParent();
   }
+}
+
+function restoreButtonSideFinish(geometry, material, roughness) {
+  geometry.computeBoundingBox();
+  const { min, max } = geometry.boundingBox;
+  const { position, normal } = geometry.attributes;
+  const weight = new Float32Array(position.count);
+  const sideX = max.x - (max.x - min.x) * 0.02;
+  const sideZ = min.z + (max.z - min.z) * 0.02;
+  for (let i = 0; i < position.count; i++) {
+    const alongX = position.getX(i) > sideX ? normal.getX(i) : 0;
+    const alongZ = position.getZ(i) < sideZ ? -normal.getZ(i) : 0;
+    weight[i] = THREE.MathUtils.smoothstep(Math.max(alongX, alongZ), 0.5, 0.9);
+  }
+  geometry.setAttribute("buttonSideWeight", new THREE.BufferAttribute(weight, 1));
+  const compileLighting = material.onBeforeCompile;
+  material.onBeforeCompile = (shader) => {
+    compileLighting(shader);
+    shader.vertexShader = "attribute float buttonSideWeight;\nvarying float vButtonSide;\n" +
+      shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvButtonSide = buttonSideWeight;");
+    shader.uniforms.buttonSideRoughness = { value: roughness };
+    shader.fragmentShader = "varying float vButtonSide;\nuniform float buttonSideRoughness;\n" +
+      shader.fragmentShader.replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
+        metalnessFactor *= 1.0 - vButtonSide;
+        roughnessFactor = mix(roughnessFactor, buttonSideRoughness, vButtonSide);`);
+  };
 }
 
 function normalizeName(name) {
