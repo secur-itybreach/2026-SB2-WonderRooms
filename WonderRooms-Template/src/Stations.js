@@ -7,12 +7,12 @@ import AnimBlue from "./anims/blue/AnimBlue.js";
 import AnimPink from "./anims/pink/AnimPink.js";
 
 const configs = [
-  { id: "orange", model: "Orange", color: "#e88b35", side: -1, row: 0, Anim: AnimOrange },
-  { id: "red", model: "Red", color: "#e04848", side: -1, row: 1, Anim: AnimRed },
-  { id: "green", model: "Green", color: "#7ec96a", side: -1, row: 2, Anim: AnimGreen },
-  { id: "black", model: "BlackWhite", color: "#14161b", side: 1, row: 0, Anim: AnimBlack },
-  { id: "blue", model: "Blue", color: "#3a86e8", side: 1, row: 1, Anim: AnimBlue },
-  { id: "pink", model: "Pink", color: "#f078a8", side: 1, row: 2, Anim: AnimPink },
+  { id: "orange", node: "OrangeButton", color: "#e88b35", side: -1, row: 0, Anim: AnimOrange },
+  { id: "red", node: "RedButton", color: "#e04848", side: -1, row: 1, Anim: AnimRed },
+  { id: "green", node: "GreenButton", color: "#7ec96a", side: -1, row: 2, Anim: AnimGreen },
+  { id: "black", node: "WhiteButton", color: "#14161b", side: 1, row: 0, Anim: AnimBlack },
+  { id: "blue", node: "BlueButton", color: "#3a86e8", side: 1, row: 1, Anim: AnimBlue },
+  { id: "pink", node: "PinkButton", color: "#f078a8", side: 1, row: 2, Anim: AnimPink },
 ];
 
 export default class Stations {
@@ -23,8 +23,8 @@ export default class Stations {
     this.camera = camera;
     this.items = configs.map((config) => {
       const button = new TableButton({
-        name: config.model,
-        parent: table.group,
+        name: config.node,
+        table,
         mode: "toggle",
         color: config.color,
         camera,

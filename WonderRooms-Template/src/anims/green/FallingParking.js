@@ -62,7 +62,6 @@ export default class FallingParking {
       model.traverse((child) => {
         if (!child.isMesh) return;
         child.castShadow = true;
-        child.receiveShadow = true;
       });
       this.halfX = (size.x * scale) / 2;
       this.halfZ = (size.z * scale) / 2;

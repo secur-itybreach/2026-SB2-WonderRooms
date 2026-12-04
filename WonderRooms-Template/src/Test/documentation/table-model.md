@@ -1,45 +1,37 @@
 # TableModel — the mountain table
 
 `src/App.js` adds the group from `src/TableModel.js` to the scene as the mountain's floor.
-
-## How the alignment works
-
-- MountainModel fits the original 7770.48-unit mountain width to 8.6 scene units.
-  Blender uses the same mountain at scale 0.001, so the matching table scale is
-  `8.6 / 7770.48 * 1000`. The GLB also retains the table node's own scale.
-- The Blender mountain base sits at y = −0.2. The default table offset is
-  `0.2 * scale`, which aligns that level with the app mountain's base at y = 0.
-- The table and mountain both rotate by −π/2 around Y.
+The default model is `src/3D_Models/NewLighting/FullRedTableFinal.glb`. It includes the table,
+panels, LED plates, button holders, screws and six station buttons.
 
 ## Options
 
 | Option | Default | Role |
 | --- | --- | --- |
-| `file` | `src/3D_Models/Table-baked.glb` | Table GLB |
-| `texture` | `src/3D_Models/Textures/Metal_Table_Combined_Texture.png` | Baked colour atlas |
-| `uvChannel` | `1` | Bake UV set, exported as `TEXCOORD_1` and loaded as `uv1` |
-| `scale` | `8.6 / 7770.48 * 1000` | Uniform group scale |
+| `file` | `./3D_Models/NewLighting/FullRedTableFinal.glb` | Table GLB |
+| `lit` | `true` | Scene lighting and shadows. Use `?lighting=0` for the unlit bake. |
+| `roughness` | `0.75` | Roughness for lit table materials |
+| `scale` | `7.6 / 7770.48 * 1000` | Uniform group scale |
 | `x`, `z` | `0` | Horizontal offsets |
 | `y` | `0.2 * scale` | Vertical offset |
 | `rotation` | `-Math.PI / 2` | Y rotation in radians |
 
-## Baked texture
+`src/App.js` supplies the scene's placement values. After `await table.ready`,
+`table.getPart(name)` returns the mesh for that exact node name, or `null`.
 
-Place the PNG at `src/3D_Models/Textures/Metal_Table_Combined_Texture.png`. The model uses one
-shared unlit material with the atlas. If the PNG fails to load, the model keeps
-its GLB materials and logs the expected URL once.
+## Baked textures
 
-## Refresh the GLB
+Vite discovers PNGs recursively under `src/3D_Models/NewLighting/Image_textures/Table/`.
+Matching ignores case and keeps only the letters `a–z` and digits `0–9` in each mesh name
+and PNG basename. For example, `TopPannels/LED__PLATE4.png` matches `LED_PLATE-4`.
 
-Save the new Blender export as `src/3D_Models/Table.glb` and run the script from
-`WonderRooms-Template`.
+Each baked map uses `TEXCOORD_0`, sRGB color, `flipY = false`, and anisotropy 8.
+Meshes without a usable map use a solid fallback color and appear in one console warning.
+The current export has four untextured meshes, `Corner1`, `Corner2`, `Corner3`, and `WhiteButton`.
 
-```sh
-node scripts/slim-table.mjs
-```
-
-The script extracts the `Table.001` subtree and writes `src/3D_Models/Table-baked.glb`.
-The original export is ignored by Git.
+Station buttons use the meshes from the table and share their maps with the table materials.
+The black station uses `WhiteButton`. Add `?uvdebug` to switch all parts between a random
+UV grid and their baked appearance and to toggle lighting.
 
 ## Placement tool
 

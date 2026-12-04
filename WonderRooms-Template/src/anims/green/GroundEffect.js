@@ -51,8 +51,12 @@ export default class GroundEffect {
         Object.assign(shader.uniforms, this.uniforms);
         shader.vertexShader = shader.vertexShader
           .replace("#include <common>", `#include <common>\n${SHARED_PARS}\n${VERTEX_PARS}`)
-          .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>\n${VERTEX_CRUSH}`)
-          .replace("#include <begin_vertex>", `#include <begin_vertex>\n${VERTEX_LIFT}`)
+          .replace("#include <beginnormal_vertex>", material.isMeshBasicMaterial
+            ? "#include <beginnormal_vertex>"
+            : `#include <beginnormal_vertex>\n${VERTEX_CRUSH}`)
+          .replace("#include <begin_vertex>", `#include <begin_vertex>\n${material.isMeshBasicMaterial
+            ? `vec3 objectNormal = normal;\n${VERTEX_CRUSH}`
+            : ""}\n${VERTEX_LIFT}`)
           .replace("#include <project_vertex>", `#include <project_vertex>\n${VERTEX_MAIN}`);
         shader.fragmentShader = shader.fragmentShader
           .replace("#include <common>", `#include <common>\n${SHARED_PARS}\n${FRAGMENT_PARS}`)

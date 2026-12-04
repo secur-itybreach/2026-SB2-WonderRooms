@@ -16,24 +16,27 @@ export default class App {
   }
 
   constructor(config, Sync) {
-    const { theme } = config;
+    const { theme, lighting, sectionGobo } = config;
     const stage = new Stage(theme.background);
     const { scene, camera, renderer } = stage;
-    const table = new TableModel({ scale: 1.05, x: -0.0666, y: -0.1644, z: 0.0527, rotation: -1.5708 });
-    const lights = new Lights();
-    scene.add(table.group, lights.group);
+    renderer.shadowMap.enabled = lighting;
+    const table = new TableModel({ lit: lighting, scale: 1.11, x: -0.0666, y: -0.1644, z: 0.0527, rotation: -1.5708 });
+    scene.add(table.group);
+    const lights = lighting ? new Lights() : null;
+    if (lights) scene.add(lights.group);
 
     const stations = new Stations({
       scene,
       camera,
       domElement: renderer.domElement,
       table,
+      lit: lighting,
     });
-    const mountain = new MountainModel({ sections: stations.sectionBounds() });
+    const mountain = new MountainModel({ sections: stations.sectionBounds(), lit: lighting });
     scene.add(mountain.group);
     const tableDebug = config.debugTable ? new TableDebug({ table, mountain, stage, scene }) : null;
-    const gobo = new SectionGobo({ mountain });
-    scene.add(gobo.group);
+    const gobo = sectionGobo ? new SectionGobo({ mountain }) : null;
+    if (gobo) scene.add(gobo.group);
     stations.createAnims({ mountain, theme, table });
     const sync = new Sync(stations.items, config);
 
@@ -45,10 +48,10 @@ export default class App {
     this.dispose = () => {
       sync.dispose();
       stations.dispose();
-      gobo.dispose();
+      gobo?.dispose();
       tableDebug?.dispose();
       mountain.dispose();
-      lights.dispose();
+      lights?.dispose();
       table.dispose();
       stage.dispose();
     };

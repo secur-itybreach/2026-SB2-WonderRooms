@@ -54,7 +54,6 @@ export default class Whale {
       model.traverse((child) => {
         if (!child.isMesh) return;
         child.castShadow = true;
-        child.receiveShadow = true;
       });
       const pivot = new THREE.Group();
       pivot.rotation.y = Math.PI;

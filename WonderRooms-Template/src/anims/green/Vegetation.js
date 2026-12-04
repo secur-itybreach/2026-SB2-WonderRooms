@@ -48,7 +48,6 @@ export default class Vegetation {
       mesh.count = plants.length;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.castShadow = def.shadow;
-      mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       const color = new THREE.Color();
       const { randFloat } = THREE.MathUtils;

@@ -57,7 +57,7 @@ const DEFORM_POSITION = /* glsl */ `
 `;
 
 /**
- * Patches a MeshStandardMaterial (or a MeshDepthMaterial with `depthOnly`) with the slime look.
+ * Patches a lit or baked material (or a MeshDepthMaterial with `depthOnly`) with the slime look.
  *  - `deform`: geometry carries `slimeTarget` / `slimeTargetNormal` and melts towards them.
  *  - `fade`: the material turns into slime following `slimeTint` (section only).
  *  - `translucent`: opacity follows `slimeClear` (body only).
@@ -79,17 +79,24 @@ export function patchSlime(material, uniforms, { deform = false, fade = false, t
       shader.vertexShader = `${DEFORM}\n${vertex}`;
       return;
     }
+    const baked = material.isMeshBasicMaterial;
+    const normalVarying = baked ? "varying vec3 slimeViewNormal;" : "";
     vertex = vertex.replace(
       "#include <project_vertex>",
-      "#include <project_vertex>\nslimeWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;",
+      `#include <project_vertex>
+      slimeWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+      ${baked ? `slimeViewNormal = normalMatrix * ${deform ? "slimeDirection" : "normal"};` : ""}`,
     );
-    shader.vertexShader = `varying vec3 slimeWorld;\n${deform ? DEFORM : ""}\n${vertex}`;
+    shader.vertexShader = `varying vec3 slimeWorld;\n${normalVarying}\n${deform ? DEFORM : ""}\n${vertex}`;
 
+    const viewPosition = baked ? "-(viewMatrix * vec4(slimeWorld, 1.0)).xyz" : "vViewPosition";
+    const viewNormal = baked ? "normalize(slimeViewNormal)" : "normal";
     const alpha = translucent
       ? "diffuseColor.a = mix(1.0, mix(slimeCenterAlpha, 1.0, clamp(slimeEdge * pow(1.0 - slimeFacing, 2.0), 0.0, 1.0)), slimeClear);"
       : "";
     shader.fragmentShader = `
       ${COMMON}
+      ${normalVarying}
       ${fade ? "uniform float slimeTint;" : ""}
       ${translucent ? "uniform float slimeClear;\nuniform float slimeCenterAlpha;\nuniform float slimeEdge;" : ""}
       ${shader.fragmentShader
@@ -107,8 +114,8 @@ export function patchSlime(material, uniforms, { deform = false, fade = false, t
         )
         .replace(
           "#include <opaque_fragment>",
-          `vec3 slimeView = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(vViewPosition);
-          float slimeFacing = clamp(dot(normal, slimeView), 0.0, 1.0);
+          `vec3 slimeView = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(${viewPosition});
+          float slimeFacing = clamp(dot(${viewNormal}, slimeView), 0.0, 1.0);
           outgoingLight += slimeColor * pow(1.0 - slimeFacing, 2.5) * ${RIM} * slimeAmount;
           ${alpha}
           #include <opaque_fragment>`,

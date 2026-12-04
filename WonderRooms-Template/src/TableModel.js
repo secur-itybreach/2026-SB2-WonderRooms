@@ -1,17 +1,24 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-const defaultFile = new URL("./3D_Models/NewLighting/Table_Red_02.glb", import.meta.url).href;
-const defaultTexture = new URL("./3D_Models/NewLighting/Image_textures/CombinedRedTableRelit.png", import.meta.url).href;
+const defaultFile = new URL("./3D_Models/NewLighting/FullRedTableFinal.glb", import.meta.url).href;
 const defaultScale = 7.6 / 7770.48 * 1000;
 const defaultRotation = -Math.PI / 2;
 const mountainBaseOffset = 0.2;
+const FALLBACK_COLOR = 0x14161b;
+
+const textureFiles = import.meta.glob("./3D_Models/NewLighting/Image_textures/Table/**/*.png", {
+  eager: true,
+  query: "?url",
+  import: "default",
+});
+const textureUrls = new Map(Object.entries(textureFiles).map(([path, url]) => [
+  normalizeName(path.split("/").pop().slice(0, -4)), url,
+]));
 
 export default class TableModel {
   constructor({
     file = defaultFile,
-    texture = defaultTexture,
-    uvChannel = 1,
     lit = true,
     roughness = 0.75,
     scale = defaultScale,
@@ -27,75 +34,166 @@ export default class TableModel {
     this.disposed = false;
     this.lit = lit;
     this.roughness = roughness;
-    this.meshes = [];
-    this.ready = this.load(file, texture, uvChannel);
+    this.parts = new Map();
+    this.materials = new Map();
+    this.partMaterialOverrides = new Map();
+    this.ready = this.load(file);
   }
 
-  async load(file, texture, uvChannel) {
+  async load(file) {
     const { scene } = await new GLTFLoader().loadAsync(file);
-    if (this.disposed) {
-      disposeMeshes(scene);
-      return;
-    }
-
-    this.group.add(scene);
-    const map = await new THREE.TextureLoader().loadAsync(texture).catch(() => {
-      if (!this.disposed) console.warn(`Could not load baked table texture at ${texture}`);
-    });
-    if (!map) return;
-    if (this.disposed) {
-      map.dispose();
-      return;
-    }
-
-    this.texture = map;
-    map.colorSpace = THREE.SRGBColorSpace;
-    map.flipY = false;
-    map.channel = uvChannel;
-    map.anisotropy = 8;
-
-    this.materials = {
-      lit: new THREE.MeshStandardMaterial({ map, roughness: this.roughness, metalness: 0 }),
-      baked: new THREE.MeshBasicMaterial({ map }),
-    };
+    const meshes = [];
     const originals = new Set();
     scene.traverse((child) => {
       if (!child.isMesh) return;
-      [child.material].flat().forEach((original) => originals.add(original));
-      this.meshes.push(child);
+      meshes.push(child);
+      for (const material of [child.material].flat()) originals.add(material);
     });
+
+    const maps = new Map();
+    if (!this.disposed) {
+      const urls = new Set(meshes.map((mesh) => textureUrls.get(normalizeName(mesh.name))));
+      urls.delete(undefined);
+      const loader = new THREE.TextureLoader();
+      await Promise.all(Array.from(urls, async (url) => {
+        const map = await loader.loadAsync(url).catch(() => null);
+        if (!map) return;
+        if (this.disposed) map.dispose();
+        else maps.set(url, configureTexture(map));
+      }));
+    }
+
+    for (const material of originals) material.dispose();
+    if (this.disposed) {
+      for (const geometry of new Set(meshes.map((mesh) => mesh.geometry))) geometry.dispose();
+      for (const map of maps.values()) map.dispose();
+      return;
+    }
+
+    const untextured = [];
+    for (const mesh of meshes) {
+      const map = maps.get(textureUrls.get(normalizeName(mesh.name))) ?? null;
+      if (!map) untextured.push(mesh.name);
+      if (!this.materials.has(map)) this.materials.set(map, this.createMaterials(map));
+      this.parts.set(mesh.name, { mesh, map });
+    }
+    if (untextured.length) console.warn(`Untextured table meshes: ${untextured.join(", ")}`);
+
+    this.group.add(scene);
+    if (new URLSearchParams(window.location.search).has("uvdebug")) this.applyUvDebug();
     this.setLit(this.lit);
-    for (const original of originals) original.dispose();
+  }
+
+  createMaterials(map) {
+    const color = map ? 0xffffff : FALLBACK_COLOR;
+    return {
+      lit: new THREE.MeshStandardMaterial({ color, map, roughness: this.roughness, metalness: 0 }),
+      unlit: new THREE.MeshBasicMaterial({ color, map, toneMapped: false }),
+    };
+  }
+
+  getPart(name) {
+    return this.parts.get(name)?.mesh ?? null;
+  }
+
+  setPartMaterials(name, materials) {
+    const part = this.parts.get(name);
+    if (!part) return;
+    if (materials) this.partMaterialOverrides.set(name, materials);
+    else this.partMaterialOverrides.delete(name);
+    this.applyPartMaterial(name, part);
+  }
+
+  applyUvDebug() {
+    this.gridMap = randomColorGridTexture();
+    this.materials.set(this.gridMap, this.createMaterials(this.gridMap));
+    this.showGrid = true;
+
+    const panel = document.createElement("div");
+    panel.style.cssText =
+      "position:fixed;top:8px;left:8px;z-index:99999;background:rgba(0,0,0,.8);color:#fff;" +
+      "font:12px monospace;padding:8px 10px;border-radius:6px;display:grid;gap:6px";
+    panel.innerHTML = `
+      <b>UV debug — table</b>
+      <label>texture <select data-k="texture">
+        <option value="grid">random UV grid</option>
+        <option value="baked">baked textures</option>
+      </select></label>
+      <label><input type="checkbox" data-k="lit"> scene lighting (off = baked only)</label>`;
+    this.debugLighting = panel.querySelector('[data-k="lit"]');
+    panel.addEventListener("change", (event) => {
+      if (event.target.dataset.k === "texture") this.showGrid = event.target.value === "grid";
+      this.setLit(this.debugLighting.checked);
+    });
+    document.body.appendChild(panel);
+    this.debugPanel = panel;
+  }
+
+  applyPartMaterial(name, { mesh, map }) {
+    const activeMap = this.showGrid ? this.gridMap : map;
+    const materials = this.partMaterialOverrides.get(name) ?? this.materials.get(activeMap);
+    const material = this.lit ? materials.lit : materials.unlit;
+    if (material.map !== activeMap) {
+      material.map = activeMap;
+      material.needsUpdate = true;
+    }
+    mesh.material = material;
+    mesh.castShadow = this.lit;
+    mesh.receiveShadow = this.lit;
   }
 
   setLit(lit) {
     this.lit = lit;
-    if (!this.materials) return;
-    const material = lit ? this.materials.lit : this.materials.baked;
-    for (const mesh of this.meshes) {
-      mesh.material = material;
-      mesh.castShadow = lit;
-      mesh.receiveShadow = lit;
-    }
+    if (this.debugLighting) this.debugLighting.checked = lit;
+    for (const [name, part] of this.parts) this.applyPartMaterial(name, part);
   }
 
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    disposeMeshes(this.group);
-    if (this.materials) Object.values(this.materials).forEach((material) => material.dispose());
-    this.texture?.dispose();
+    const geometries = new Set(Array.from(this.parts.values(), ({ mesh }) => mesh.geometry));
+    for (const geometry of geometries) geometry.dispose();
+    for (const [map, { lit, unlit }] of this.materials) {
+      lit.dispose();
+      unlit.dispose();
+      map?.dispose();
+    }
+    this.parts.clear();
+    this.materials.clear();
+    this.partMaterialOverrides.clear();
+    this.debugPanel?.remove();
     this.group.clear();
     this.group.removeFromParent();
   }
 }
 
-function disposeMeshes(group) {
-  const resources = new Set();
-  group.traverse((child) => {
-    if (!child.isMesh) return;
-    resources.add(child.geometry);
-    [child.material].flat().forEach((material) => resources.add(material));
-  });
-  for (const resource of resources) resource.dispose();
+function normalizeName(name) {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function configureTexture(map) {
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.flipY = false;
+  map.channel = 0;
+  map.anisotropy = 8;
+  return map;
+}
+
+function randomColorGridTexture(cells = 16, size = 1024) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  const step = size / cells;
+  ctx.font = `${Math.floor(step * 0.3)}px monospace`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (let y = 0; y < cells; y++) {
+    for (let x = 0; x < cells; x++) {
+      ctx.fillStyle = `hsl(${Math.random() * 360}, ${60 + Math.random() * 40}%, ${40 + Math.random() * 30}%)`;
+      ctx.fillRect(x * step, y * step, step, step);
+      ctx.fillStyle = "#000";
+      ctx.fillText(`${x},${y}`, x * step + step / 2, y * step + step / 2);
+    }
+  }
+  return configureTexture(new THREE.CanvasTexture(canvas));
 }

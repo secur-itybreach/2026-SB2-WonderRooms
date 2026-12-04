@@ -48,7 +48,6 @@ export default class Spatula {
       const mesh = new THREE.Mesh(geometry.clone(), isHandle ? blackMaterial() : metalMaterial());
       mesh.userData.source = geometry.attributes.position;
       mesh.castShadow = true;
-      mesh.receiveShadow = true;
       this.blade.add(mesh);
       return mesh;
     });

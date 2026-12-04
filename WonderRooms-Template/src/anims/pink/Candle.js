@@ -63,7 +63,6 @@ export default class Candle {
         if (!object.isMesh) return;
         object.material = object.material.clone();
         object.castShadow = true;
-        object.receiveShadow = true;
       });
       // même hauteur que prévu, posée sur y = 0, centrée
       const box = new THREE.Box3().setFromObject(model);

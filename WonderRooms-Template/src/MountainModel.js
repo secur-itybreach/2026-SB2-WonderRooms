@@ -2,8 +2,8 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 const bakedTextures = {
-  MountainTop: new URL("./3D_Models/NewLighting/Image_textures/MountainRelitTop_2.png", import.meta.url).href,
-  MountainSides: new URL("./3D_Models/NewLighting/Image_textures/MountainRelitSide.png", import.meta.url).href,
+  MountainTop: new URL("./3D_Models/NewLighting/Image_textures/Final/MountainRelitFinal.png", import.meta.url).href,
+  MountainSides: new URL("./3D_Models/NewLighting/Image_textures/Final/MountainRelitSideFinal.png", import.meta.url).href,
 };
 
 export default class MountainModel {
@@ -15,6 +15,7 @@ export default class MountainModel {
     rotation = -Math.PI / 2,
     sections = [],
     textures = bakedTextures,
+    lit = true,
   } = {}) {
     this.group = new THREE.Group();
     this.group.position.set(x, 0, z);
@@ -51,7 +52,7 @@ export default class MountainModel {
       model.traverse((child) => {
         if (child.isMesh) meshes.push(child);
       });
-      applyTextures(meshes, maps);
+      applyTextures(meshes, maps, lit);
       this.heightGrid = buildHeightGrid(meshes, 192);
 
       if (this.sections.size === 0) {
@@ -323,16 +324,34 @@ async function loadTextures(urls) {
   return Object.fromEntries(entries);
 }
 
-function applyTextures(meshes, maps) {
-  for (const mesh of meshes) {
-    for (const material of [mesh.material].flat()) {
-      const map = maps[material.name];
-      if (!map) continue;
+function applyTextures(meshes, maps, lit) {
+  const replacements = new Map();
+  const prepare = (material) => {
+    const map = maps[material.name];
+    if (!lit) {
+      if (!replacements.has(material)) {
+        const baked = new THREE.MeshBasicMaterial();
+        THREE.Material.prototype.copy.call(baked, material);
+        baked.toneMapped = false;
+        baked.map = map ?? material.map ?? null;
+        baked.alphaMap = material.alphaMap ?? null;
+        baked.color.copy(material.color);
+        if (map) baked.color.set(0xffffff);
+        replacements.set(material, baked);
+      }
+      return replacements.get(material);
+    }
+    if (map) {
       material.map = map;
       material.color.set(0xffffff);
       material.needsUpdate = true;
     }
+    return material;
+  };
+  for (const mesh of meshes) {
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(prepare) : prepare(mesh.material);
   }
+  for (const original of replacements.keys()) original.dispose();
 }
 
 function buildHeightGrid(meshes, n) {

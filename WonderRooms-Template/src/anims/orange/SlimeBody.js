@@ -76,7 +76,6 @@ export default class SlimeBody {
     this.mesh.name = "MonsterBody";
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = true;
-    this.mesh.receiveShadow = true;
     this.mesh.renderOrder = 2;
     // Depth pre-pass: only the outer skin of the translucent body gets blended, not its inner folds.
     this.skin = new THREE.Mesh(this.geometry, new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true }));

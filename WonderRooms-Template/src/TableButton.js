@@ -1,19 +1,23 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-const PRESS_DEPTH_RATIO = 0.35;
+const PRESS_EXPOSURE_RATIO = 0.65;
+const FALLBACK_PRESS_RATIO = 0.2;
+const HOLDER_PREFIX = "ButtonHolder";
 const POSITION_DAMP = 30;
 const GLOW_INTENSITY = 1.4;
+const BAKED_GLOW_INTENSITY = 0.8;
 const GLOW_DAMP = 12;
 const HOVER_LIGHTNESS = 0.08;
-const ROUGHNESS = 0.6;
+const BAKED_HOVER_GAIN = 0.15;
 const MOMENTARY_RELEASE_MS = 120;
 
 export default class TableButton extends EventTarget {
-  constructor({ name, parent, camera, domElement, mode = "momentary", color, glow = GLOW_INTENSITY }) {
+  constructor({ name, table, camera, domElement, mode = "momentary", color, glow = GLOW_INTENSITY }) {
     super();
     this.object = null;
     this.disposed = false;
+    this.name = name;
+    this.table = table;
     this.camera = camera;
     this.domElement = domElement;
     this.mode = mode;
@@ -26,7 +30,9 @@ export default class TableButton extends EventTarget {
     this.pointer = new THREE.Vector2();
     this.hoverColor = new THREE.Color(color).offsetHSL(0, 0, HOVER_LIGHTNESS);
     this.normalColor = new THREE.Color(color);
+    this.bakedHoverColor = new THREE.Color(1, 1, 1).multiplyScalar(1 + BAKED_HOVER_GAIN);
     this.glow = glow;
+    this.glowIntensity = 0;
 
     this.handlers = {
       pointermove: (event) => (this.pointerEvent = event),
@@ -39,82 +45,73 @@ export default class TableButton extends EventTarget {
       domElement.addEventListener(type, handler);
     }
 
-    this.load(name, parent).catch((error) => {
-      if (!this.disposed) console.error(`Could not load Button_${name}`, error);
+    this.load().catch((error) => {
+      if (!this.disposed) console.error(`Could not load table button ${name}`, error);
     });
   }
 
-  async load(name, parent) {
-    const url = new URL(`./3D_Models/Buttons/Button_${name}.glb`, import.meta.url).href;
-    const { scene } = await new GLTFLoader().loadAsync(url);
-    const originalMaterials = new Set();
-    const geometries = new Set();
-    const meshes = [];
-    scene.traverse((child) => {
-      if (!child.isMesh) return;
-      meshes.push(child);
-      geometries.add(child.geometry);
-      for (const material of [child.material].flat()) originalMaterials.add(material);
-    });
-    for (const material of originalMaterials) material.dispose();
+  async load() {
+    const { table, name } = this;
+    await table.ready;
+    if (this.disposed || table.disposed) return;
+    const mesh = table.getPart(name);
+    if (!mesh) return;
 
-    const textureUrl = new URL(
-      `./3D_Models/NewLighting/Image_textures/Button/${name}Button.png`, import.meta.url,
-    ).href;
-    const map = await new THREE.TextureLoader().loadAsync(textureUrl).catch((error) => {
-      if (!this.disposed) console.warn(`Could not load the baked texture for Button_${name}`, error);
-      return null;
-    });
-    if (this.disposed) {
-      map?.dispose();
-      for (const geometry of geometries) geometry.dispose();
-      return;
-    }
-
-    if (map) {
-      map.colorSpace = THREE.SRGBColorSpace;
-      map.flipY = false;
-      map.anisotropy = 8;
-    }
-    this.material = new THREE.MeshStandardMaterial({
-      color: this.normalColor,
-      emissive: this.normalColor,
-      emissiveIntensity: 0,
-      roughness: ROUGHNESS,
-      map,
-    });
-    if (map) {
-      this.normalColor.setHex(0xffffff);
-      this.hoverColor.copy(this.normalColor).multiplyScalar(1 + HOVER_LIGHTNESS);
-      this.material.color.copy(this.normalColor);
-    }
-    this.geometries = geometries;
-    scene.updateMatrixWorld(true);
-    const sceneInverse = scene.matrixWorld.clone().invert();
-    const bounds = new THREE.Box3();
-    for (const mesh of meshes) {
-      mesh.material = this.material;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.geometry.computeBoundingBox();
-      const meshToScene = new THREE.Matrix4().multiplyMatrices(sceneInverse, mesh.matrixWorld);
-      bounds.union(mesh.geometry.boundingBox.clone().applyMatrix4(meshToScene));
-    }
-
+    table.group.updateWorldMatrix(true, false);
+    const worldToTable = table.group.matrixWorld.clone().invert();
+    const bounds = partBounds(mesh, worldToTable);
     const size = bounds.getSize(new THREE.Vector3());
     const thickness = Math.min(size.x, size.y, size.z);
     const axis = size.x === thickness ? "x" : size.y === thickness ? "y" : "z";
-    const center = bounds.getCenter(new THREE.Vector3()).applyMatrix4(scene.matrix);
-    const direction = new THREE.Vector3();
-    direction[axis] = 1;
-    direction.applyMatrix3(new THREE.Matrix3().setFromMatrix4(scene.matrix));
-    this.restPosition = scene.position.clone();
-    this.pressedPosition = this.restPosition.clone().addScaledVector(
-      direction, (center.dot(direction) > 0 ? -1 : 1) * thickness * PRESS_DEPTH_RATIO,
-    );
+    const center = bounds.getCenter(new THREE.Vector3());
+    const outward = center[axis] > 0 ? 1 : -1;
+    const depth = this.pressDepth(bounds, axis, outward, worldToTable) ?? thickness * FALLBACK_PRESS_RATIO;
+    const offset = new THREE.Vector3();
+    offset[axis] = -outward * depth;
 
-    this.object = scene;
-    parent.add(scene);
+    const parentToTable = worldToTable.clone().multiply(mesh.parent.matrixWorld);
+    offset.applyMatrix3(new THREE.Matrix3().setFromMatrix4(parentToTable.invert()));
+    this.restPosition = mesh.position.clone();
+    this.pressedPosition = this.restPosition.clone().add(offset);
+
+    const map = mesh.material.map;
+    const color = map ? 0xffffff : this.normalColor;
+    if (map) this.glow = Math.min(this.glow, BAKED_GLOW_INTENSITY);
+    this.materials = {
+      lit: new THREE.MeshStandardMaterial({
+        color,
+        map,
+        emissive: map ? 0xffffff : this.normalColor,
+        emissiveMap: map,
+        emissiveIntensity: 0,
+        roughness: table.roughness,
+        metalness: 0,
+      }),
+      unlit: new THREE.MeshBasicMaterial({ color, map, toneMapped: false }),
+    };
+    table.setPartMaterials(name, this.materials);
+    this.object = mesh;
+  }
+
+  pressDepth(bounds, axis, outward, worldToTable) {
+    const others = ["x", "y", "z"].filter((key) => key !== axis);
+    const center = bounds.getCenter(new THREE.Vector3());
+    let holder = null;
+    let best = Infinity;
+    for (const partName of this.table.parts.keys()) {
+      if (!partName.startsWith(HOLDER_PREFIX)) continue;
+      const box = partBounds(this.table.getPart(partName), worldToTable);
+      if (others.some((key) => center[key] < box.min[key] || center[key] > box.max[key])) continue;
+      const distance = box.getCenter(new THREE.Vector3()).distanceTo(center);
+      if (distance < best) {
+        best = distance;
+        holder = box;
+      }
+    }
+    if (!holder) return null;
+    const face = (box) => (outward > 0 ? box.max[axis] : box.min[axis]);
+    const exposed = (face(bounds) - face(holder)) * outward;
+    return exposed > 0 ? exposed * PRESS_EXPOSURE_RATIO : null;
   }
 
   onPointerDown(event) {
@@ -142,23 +139,23 @@ export default class TableButton extends EventTarget {
   }
 
   isHit(event) {
-    if (!event || !this.object) return false;
+    if (!event || !this.object || this.table.disposed) return false;
     const rect = this.domElement.getBoundingClientRect();
     this.pointer.set(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
       -((event.clientY - rect.top) / rect.height) * 2 + 1,
     );
-    this.object.updateWorldMatrix(true, true);
+    this.object.updateWorldMatrix(true, false);
     this.camera.updateWorldMatrix(true, false);
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    return this.raycaster.intersectObject(this.object, true).length > 0;
+    return this.raycaster.intersectObject(this.object, false).length > 0;
   }
 
   update() {
     const now = performance.now();
     const delta = Math.min((now - this.lastUpdate) / 1000, 0.05);
     this.lastUpdate = now;
-    if (!this.object) return false;
+    if (!this.object || this.table.disposed) return false;
 
     const down = this.pressedPointer !== null || this.active || now < this.releaseAt;
     this.object.position.lerp(
@@ -166,10 +163,25 @@ export default class TableButton extends EventTarget {
     );
 
     const hovered = this.isHit(this.pointerEvent);
-    this.material.color.copy(hovered ? this.hoverColor : this.normalColor);
-    this.material.emissiveIntensity = THREE.MathUtils.damp(
-      this.material.emissiveIntensity, down ? this.glow : 0, GLOW_DAMP, delta,
+    const material = this.object.material;
+    if (material.map) {
+      if (hovered) material.color.copy(this.bakedHoverColor);
+      else material.color.setHex(0xffffff);
+    } else {
+      material.color.copy(hovered ? this.hoverColor : this.normalColor);
+    }
+    this.glowIntensity = THREE.MathUtils.damp(
+      this.glowIntensity, down ? this.glow : 0, GLOW_DAMP, delta,
     );
+    if (material.isMeshBasicMaterial) {
+      material.color.multiplyScalar(1 + this.glowIntensity);
+    } else {
+      if (material.map && material.emissiveMap !== material.map) {
+        material.emissiveMap = material.map;
+        material.needsUpdate = true;
+      }
+      material.emissiveIntensity = this.glowIntensity;
+    }
     return hovered;
   }
 
@@ -179,10 +191,16 @@ export default class TableButton extends EventTarget {
       this.domElement.removeEventListener(type, handler);
     }
     if (!this.object) return;
-    this.object.removeFromParent();
-    for (const geometry of this.geometries) geometry.dispose();
-    this.material.map?.dispose();
-    this.material.dispose();
+    this.object.position.copy(this.restPosition);
+    this.table.setPartMaterials(this.name, null);
+    this.materials.lit.dispose();
+    this.materials.unlit.dispose();
     this.object = null;
   }
+}
+
+function partBounds(mesh, worldToTable) {
+  mesh.updateWorldMatrix(true, false);
+  mesh.geometry.computeBoundingBox();
+  return mesh.geometry.boundingBox.clone().applyMatrix4(worldToTable.clone().multiply(mesh.matrixWorld));
 }

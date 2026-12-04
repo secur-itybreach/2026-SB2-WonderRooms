@@ -1,4 +1,12 @@
 import * as THREE from "three";
+import { RectAreaLightUniformsLib } from "three/addons/lights/RectAreaLightUniformsLib.js";
+
+const FILL_COLOR = "#ffe9cf";
+const FILL_INTENSITY = 2.5;
+const FILL_WIDTH = 6.6;
+const FILL_HEIGHT = 0.6;
+const FILL_POSITION = [6.6, 0.4, -0.2];
+const FILL_TARGET = [5.2, -0.4, -0.2];
 
 export default class Lights {
   constructor() {
@@ -13,13 +21,19 @@ export default class Lights {
     sunlight.shadow.camera.bottom = -8;
     sunlight.shadow.radius = 4;
     sunlight.shadow.intensity = 0.45;
+    RectAreaLightUniformsLib.init();
+    const fill = new THREE.RectAreaLight(FILL_COLOR, FILL_INTENSITY, FILL_WIDTH, FILL_HEIGHT);
+    fill.position.set(...FILL_POSITION);
+    fill.lookAt(...FILL_TARGET);
     this.sunlight = sunlight;
+    this.fill = fill;
     this.group = new THREE.Group();
-    this.group.add(ambient, sunlight);
+    this.group.add(ambient, sunlight, fill);
   }
 
   dispose() {
     this.group.removeFromParent();
     this.sunlight.dispose();
+    this.fill.dispose();
   }
 }

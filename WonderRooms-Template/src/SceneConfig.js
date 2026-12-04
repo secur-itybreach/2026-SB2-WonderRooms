@@ -8,6 +8,7 @@ export function readUrlParams() {
     red: { background: "#e69a96", floor: "#b83b3b" },
   };
   const params = new URLSearchParams(window.location.search);
+  const lighting = params.get("lighting");
   let color = params.get("color")?.toLowerCase();
 
   const isMulti = color === "multi";
@@ -23,6 +24,8 @@ export function readUrlParams() {
     userName: params.get("name") || "ecal-mid2",
     theme: isMulti ? { background: "#3d0d0d", floor: "#b73a3a" } : themes[color],
     isMulti,
+    lighting: lighting !== "0",
+    sectionGobo: lighting === "1",
     debugTable: params.get("debugTable") === "1",
   };
 }
